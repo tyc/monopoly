@@ -106,6 +106,12 @@ export function renderPage(BOARD, GROUP_COLORS) {
       </div>
     </div>
   </div>
+
+  <div class="panel">
+    <h2>CHAT</h2>
+    <div class="log" id="chat-log"></div>
+    <div class="actions-row"><input type="text" id="chat-input" placeholder="Say something..." maxlength="300" onkeydown="if(event.key==='Enter')sendChat()"> <button onclick="sendChat()">Send</button></div>
+  </div>
 </div>
 
 <script>
@@ -439,8 +445,24 @@ function renderLobbyView() {
   }
 }
 
+function renderChat() {
+  const el = document.getElementById("chat-log");
+  const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 10;
+  el.innerHTML = (STATE.chat || []).map(m => "<div><b>" + esc(m.name) + ":</b> " + esc(m.text) + "</div>").join("");
+  if (atBottom) el.scrollTop = el.scrollHeight;
+}
+
+function sendChat() {
+  const input = document.getElementById("chat-input");
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = "";
+  call("/api/chat/send", { text });
+}
+
 function render() {
   if (!STATE) return;
+  renderChat();
   if (STATE.phase === "lobby") {
     document.getElementById("game-view").style.display = "none";
     document.getElementById("lobby-view").style.display = "";

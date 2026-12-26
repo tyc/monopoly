@@ -14,7 +14,24 @@ export function newLobby() {
     seats: Array.from({ length: SEAT_COUNT }, () => ({ sessionId: null, name: null })),
     hostSessionId: null,
     lobbyDeadline: null,
+    chat: [],
   };
+}
+
+// Posting a chat message works the same in the lobby and mid-game; only seated/playing
+// participants may post (matches the restriction on trade/auction actions elsewhere).
+export function postChat(game, sessionId, text) {
+  text = (text || "").toString().trim().slice(0, 300);
+  if (!text) return { error: "Empty message." };
+  const name =
+    game.phase === "lobby"
+      ? (game.seats.find((s) => s.sessionId === sessionId) || {}).name
+      : (game.players.find((p) => p.sessionId === sessionId) || {}).name;
+  if (!name) return { error: "You must join to chat." };
+  game.chat = game.chat || [];
+  game.chat.push({ name, text, ts: Date.now() });
+  if (game.chat.length > 200) game.chat.splice(0, game.chat.length - 200);
+  return {};
 }
 
 export function joinLobby(game, sessionId, name) {
@@ -63,7 +80,7 @@ export function beginGameFromLobby(lobby) {
       ? mkPlayer("p" + i, seat.name || "Player " + (i + 1), true, seat.sessionId)
       : mkPlayer("p" + i, BOT_NAMES[i % BOT_NAMES.length], false, null)
   );
-  return newGame(players);
+  return newGame(players, lobby.chat);
 }
 
 export function startLobby(game, sessionId) {
@@ -82,6 +99,7 @@ export function sanitizeForClient(game, sessionId) {
         phase: "lobby",
         seats: game.seats.map((s) => ({ name: s.name, taken: !!s.sessionId })),
         lobbyDeadline: game.lobbyDeadline,
+        chat: game.chat || [],
       },
       you: { seatIndex: mySeatIndex >= 0 ? mySeatIndex : null, isHost: !!sessionId && game.hostSessionId === sessionId },
     };
@@ -96,7 +114,7 @@ export function sanitizeForClient(game, sessionId) {
 
 // --- Game setup ---
 
-export function newGame(players) {
+export function newGame(players, chat) {
   const properties = {};
   for (let i = 0; i < BOARD.length; i++) {
     if (isPurchasable(i)) properties[i] = { owner: null, houses: 0, hotel: false, mortgaged: false };
@@ -110,6 +128,7 @@ export function newGame(players) {
     pendingAction: null,
     lastDice: [0, 0],
     log: [],
+    chat: chat || [],
     housesLeft: 32,
     hotelsLeft: 12,
     chanceDeck: shuffledIndexes(CHANCE_CARDS.length),

@@ -126,6 +126,7 @@ export class App extends DurableObject {
       "/api/jail/roll": () => engine.jailRoll(this.game, sessionId),
       "/api/debt/settle": () => engine.settleDebt(this.game, sessionId),
       "/api/debt/bankrupt": () => engine.declareBankruptcy(this.game, sessionId),
+      "/api/chat/send": () => engine.postChat(this.game, sessionId, body.text),
       "/api/continue": () => engine.runBotLoop(this.game),
     };
 
