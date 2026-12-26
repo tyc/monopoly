@@ -110,7 +110,7 @@ export function renderPage(BOARD, GROUP_COLORS) {
   <div class="panel">
     <h2>CHAT</h2>
     <div class="log" id="chat-log"></div>
-    <div class="actions-row"><input type="text" id="chat-input" placeholder="Say something..." maxlength="300" onkeydown="if(event.key==='Enter')sendChat()"> <button onclick="sendChat()">Send</button></div>
+    <div class="actions-row"><input type="text" id="chat-input" placeholder="Say something..." maxlength="300" style="width:75%;max-width:none" onkeydown="if(event.key==='Enter')sendChat()"> <button onclick="sendChat()">Send</button></div>
   </div>
 </div>
 
