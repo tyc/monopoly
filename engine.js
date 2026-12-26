@@ -136,6 +136,20 @@ function activePlayers(game) {
   return game.players.filter((p) => !p.bankrupt);
 }
 
+// Who may manage properties (build/sell/mortgage) right now: normally whoever's turn it is,
+// or, while someone owes a debt they're raising cash for, that debtor specifically (they may
+// not be the current player, e.g. a card that makes every other player pay the roller).
+function resolveActingPlayer(game, sessionId) {
+  const cur = currentPlayer(game);
+  if (cur.sessionId === sessionId) return cur;
+  const pa = game.pendingAction;
+  if (pa && pa.type === "owe-debt") {
+    const debtor = game.players.find((p) => p.id === pa.playerId);
+    if (debtor && debtor.sessionId === sessionId) return debtor;
+  }
+  return null;
+}
+
 function postRollStage(game) {
   const player = currentPlayer(game);
   return player.consecutiveDoubles > 0 && player.consecutiveDoubles < 3 ? "awaiting-roll" : "awaiting-post-roll";
@@ -202,8 +216,10 @@ function sendToJail(game, player) {
   addLog(game, `${player.name} was sent to Jail.`);
 }
 
-// Pay amount from player to either another player (ownerId) or the bank ("bank").
-function payFrom(game, player, amount, toId) {
+// Pay amount from player to either another player (ownerId) or the bank ("bank"). If the player
+// can't cover it, `resume` (optional) describes what to continue once the shortfall is settled:
+// { type: "jail-release", diceTotal } or { type: "payment-chain", payments, index }.
+function payFrom(game, player, amount, toId, resume) {
   if (player.cash >= amount) {
     player.cash -= amount;
     if (toId !== "bank") {
@@ -212,31 +228,53 @@ function payFrom(game, player, amount, toId) {
     }
     return true;
   }
-  handleShortfall(game, player, amount, toId);
+  handleShortfall(game, player, amount, toId, resume);
   return false;
 }
 
-function liquidate(game, player) {
-  // Sell buildings (half price) then mortgage properties, highest-value first, until solvent or exhausted.
+// The most cash a player could possibly raise: selling every building at half price, plus
+// mortgaging every unmortgaged property. Used only to tell whether paying is possible at all.
+function raisableFromProperties(game, player) {
   const owned = Object.keys(game.properties).map(Number).filter((i) => game.properties[i].owner === player.id);
-  // Sell hotels/houses first.
-  for (const i of owned.sort((a, b) => BOARD[b].houseCost - BOARD[a].houseCost)) {
+  let total = 0;
+  for (const i of owned) {
     const prop = game.properties[i];
     const space = BOARD[i];
-    while (prop.hotel || prop.houses > 0) {
+    if (prop.hotel) total += Math.round((space.houseCost * 5) / 2);
+    else if (prop.houses > 0) total += Math.round((prop.houses * space.houseCost) / 2);
+    if (!prop.mortgaged) total += mortgageValue(i);
+  }
+  return total;
+}
+
+// Sells buildings (half price) then mortgages properties, highest-value first, stopping as soon
+// as the player has raised enough — never more than is needed. Used for bots and for any debtor
+// who isn't given a choice (see handleShortfall); a human player chooses for themselves instead,
+// via the ordinary build/sellBuilding/mortgage actions, while the debt is pending.
+function liquidateUpTo(game, player, amountNeeded) {
+  const owned = Object.keys(game.properties).map(Number).filter((i) => game.properties[i].owner === player.id);
+  for (const i of owned.sort((a, b) => BOARD[b].houseCost - BOARD[a].houseCost)) {
+    if (player.cash >= amountNeeded) return;
+    const prop = game.properties[i];
+    const space = BOARD[i];
+    while ((prop.hotel || prop.houses > 0) && player.cash < amountNeeded) {
       if (prop.hotel) {
         prop.hotel = false;
         prop.houses = 0;
         game.hotelsLeft += 1;
         player.cash += Math.round((space.houseCost * 5) / 2);
+        addLog(game, `${player.name} sold the hotel on ${space.name} back to 4 houses.`);
       } else {
         prop.houses -= 1;
         game.housesLeft += 1;
         player.cash += Math.round(space.houseCost / 2);
+        addLog(game, `${player.name} sold a house on ${space.name}.`);
       }
     }
   }
+  if (player.cash >= amountNeeded) return;
   for (const i of owned) {
+    if (player.cash >= amountNeeded) return;
     const prop = game.properties[i];
     if (!prop.mortgaged) {
       prop.mortgaged = true;
@@ -246,17 +284,7 @@ function liquidate(game, player) {
   }
 }
 
-function handleShortfall(game, player, amountNeeded, creditorId) {
-  liquidate(game, player);
-  if (player.cash >= amountNeeded) {
-    player.cash -= amountNeeded;
-    if (creditorId !== "bank") {
-      const owner = game.players.find((p) => p.id === creditorId);
-      owner.cash += amountNeeded;
-    }
-    return;
-  }
-  // Bankrupt.
+function goBankrupt(game, player, amountNeeded, creditorId) {
   addLog(game, `${player.name} could not pay $${amountNeeded} and has gone BANKRUPT!`);
   const owned = Object.keys(game.properties).map(Number).filter((i) => game.properties[i].owner === player.id);
   if (creditorId !== "bank") {
@@ -282,6 +310,100 @@ function handleShortfall(game, player, amountNeeded, creditorId) {
     game.winnerId = remaining[0].id;
     addLog(game, `${remaining[0].name} wins the game!`);
   }
+}
+
+// A real player only has to raise as much as they owe, and chooses what to mortgage or sell —
+// never forced to liquidate everything. So a human who can possibly cover the debt gets a pause
+// (an "owe-debt" pendingAction) to manage their own properties and pay once ready, or declare
+// bankruptcy voluntarily. A bot (or anyone with no real choice to make) raises exactly what's
+// needed automatically and continues at once.
+function handleShortfall(game, player, amountNeeded, creditorId, resume) {
+  const maxRaisable = player.cash + raisableFromProperties(game, player);
+  if (maxRaisable < amountNeeded) {
+    goBankrupt(game, player, amountNeeded, creditorId);
+    if (game.phase === "playing" && resume && resume.type === "payment-chain") {
+      chainPayments(game, resume.payments, resume.index);
+    }
+    return;
+  }
+  if (player.isHuman) {
+    const creditorName = creditorId === "bank" ? "the Bank" : (game.players.find((p) => p.id === creditorId) || {}).name;
+    addLog(game, `${player.name} owes $${amountNeeded} to ${creditorName} and must raise cash to pay it.`);
+    game.pendingAction = { type: "owe-debt", playerId: player.id, amount: amountNeeded, creditorId, resume: resume || null };
+    return;
+  }
+  liquidateUpTo(game, player, amountNeeded);
+  player.cash -= amountNeeded;
+  if (creditorId !== "bank") {
+    const owner = game.players.find((p) => p.id === creditorId);
+    owner.cash += amountNeeded;
+  }
+}
+
+// Pays a queued list of { payerId, toId, amount } in order (used for "pay/collect from every
+// player" cards), pausing on the first one that can't be covered immediately and resuming the
+// rest, in order, once that debt is resolved.
+function chainPayments(game, payments, index) {
+  for (; index < payments.length; index++) {
+    const { payerId, toId, amount } = payments[index];
+    const payer = game.players.find((p) => p.id === payerId);
+    if (!payer || payer.bankrupt) continue;
+    payFrom(game, payer, amount, toId, { type: "payment-chain", payments, index: index + 1 });
+    if (game.pendingAction) return;
+  }
+}
+
+function releaseFromJailAndMove(game, player, diceTotal) {
+  player.inJail = false;
+  player.jailTurns = 0;
+  movePlayer(game, player, diceTotal);
+  resolveLanding(game, player);
+  if (!game.pendingAction) game.stage = "awaiting-post-roll";
+}
+
+// Continues whatever a resolved debt was blocking (a jail release, or the rest of a payment
+// chain), then restores the normal stage once nothing is pending.
+function resumeAfterDebt(game, player, resume) {
+  if (resume && resume.type === "jail-release") {
+    releaseFromJailAndMove(game, player, resume.diceTotal);
+  } else if (resume && resume.type === "payment-chain") {
+    chainPayments(game, resume.payments, resume.index);
+  }
+  if (!game.pendingAction && game.phase === "playing") game.stage = postRollStage(game);
+}
+
+export function settleDebt(game, sessionId) {
+  const pa = game.pendingAction;
+  if (!pa || pa.type !== "owe-debt") return { error: "No debt pending." };
+  const player = game.players.find((p) => p.id === pa.playerId);
+  if (player.sessionId !== sessionId) return { error: "Not your debt to settle." };
+  if (player.cash < pa.amount) return { error: `You still need $${pa.amount - player.cash} more.` };
+  player.cash -= pa.amount;
+  if (pa.creditorId !== "bank") {
+    const owner = game.players.find((p) => p.id === pa.creditorId);
+    owner.cash += pa.amount;
+  }
+  addLog(game, `${player.name} paid $${pa.amount}.`);
+  game.pendingAction = null;
+  resumeAfterDebt(game, player, pa.resume);
+  runBotLoop(game);
+  return {};
+}
+
+export function declareBankruptcy(game, sessionId) {
+  const pa = game.pendingAction;
+  if (!pa || pa.type !== "owe-debt") return { error: "No debt pending." };
+  const player = game.players.find((p) => p.id === pa.playerId);
+  if (player.sessionId !== sessionId) return { error: "Not your decision." };
+  const resume = pa.resume;
+  goBankrupt(game, player, pa.amount, pa.creditorId);
+  game.pendingAction = null;
+  if (game.phase === "playing" && resume && resume.type === "payment-chain") {
+    chainPayments(game, resume.payments, resume.index);
+  }
+  if (!game.pendingAction && game.phase === "playing") game.stage = postRollStage(game);
+  runBotLoop(game);
+  return {};
 }
 
 function drawCard(game, player, deckName) {
@@ -342,12 +464,16 @@ function applyCard(game, player, card, deckName, cardIdx) {
     case "pay":
       payFrom(game, player, card.amount, "bank");
       return finishCardKeep();
-    case "pay-each-player":
-      for (const p of activePlayers(game)) if (p.id !== player.id) payFrom(game, player, card.amount, p.id);
+    case "pay-each-player": {
+      const payments = activePlayers(game).filter((p) => p.id !== player.id).map((p) => ({ payerId: player.id, toId: p.id, amount: card.amount }));
+      chainPayments(game, payments, 0);
       return finishCardKeep();
-    case "collect-from-each-player":
-      for (const p of activePlayers(game)) if (p.id !== player.id) payFrom(game, p, card.amount, player.id);
+    }
+    case "collect-from-each-player": {
+      const payments = activePlayers(game).filter((p) => p.id !== player.id).map((p) => ({ payerId: p.id, toId: player.id, amount: card.amount }));
+      chainPayments(game, payments, 0);
       return finishCardKeep();
+    }
     case "move-relative":
       movePlayer(game, player, card.amount, { collectGo: false });
       resolveLanding(game, player);
@@ -545,8 +671,8 @@ function canBuildOn(game, player, spaceIndex) {
 }
 
 export function build(game, sessionId, spaceIndex) {
-  const player = currentPlayer(game);
-  if (player.sessionId !== sessionId) return { error: "Not your turn." };
+  const player = resolveActingPlayer(game, sessionId);
+  if (!player) return { error: "Not your turn." };
   const err = canBuildOn(game, player, spaceIndex);
   if (err) return { error: err };
   const space = BOARD[spaceIndex];
@@ -567,8 +693,8 @@ export function build(game, sessionId, spaceIndex) {
 }
 
 export function sellBuilding(game, sessionId, spaceIndex) {
-  const player = currentPlayer(game);
-  if (player.sessionId !== sessionId) return { error: "Not your turn." };
+  const player = resolveActingPlayer(game, sessionId);
+  if (!player) return { error: "Not your turn." };
   const space = BOARD[spaceIndex];
   const prop = game.properties[spaceIndex];
   if (prop.owner !== player.id) return { error: "You don't own this property." };
@@ -593,8 +719,8 @@ export function sellBuilding(game, sessionId, spaceIndex) {
 }
 
 export function mortgage(game, sessionId, spaceIndex) {
-  const player = currentPlayer(game);
-  if (player.sessionId !== sessionId) return { error: "Not your turn." };
+  const player = resolveActingPlayer(game, sessionId);
+  if (!player) return { error: "Not your turn." };
   const prop = game.properties[spaceIndex];
   if (prop.owner !== player.id) return { error: "You don't own this property." };
   if (prop.houses > 0 || prop.hotel) return { error: "Sell buildings on this property first." };
@@ -607,8 +733,8 @@ export function mortgage(game, sessionId, spaceIndex) {
 }
 
 export function unmortgage(game, sessionId, spaceIndex) {
-  const player = currentPlayer(game);
-  if (player.sessionId !== sessionId) return { error: "Not your turn." };
+  const player = resolveActingPlayer(game, sessionId);
+  if (!player) return { error: "Not your turn." };
   const prop = game.properties[spaceIndex];
   if (prop.owner !== player.id) return { error: "You don't own this property." };
   if (!prop.mortgaged) return { error: "Not mortgaged." };
@@ -746,12 +872,8 @@ export function jailRoll(game, sessionId) {
   }
   if (player.jailTurns >= 3) {
     addLog(game, `${player.name} failed 3 times and must pay $50.`);
-    payFrom(game, player, 50, "bank");
-    player.inJail = false;
-    player.jailTurns = 0;
-    movePlayer(game, player, dice[0] + dice[1]);
-    resolveLanding(game, player);
-    if (!game.pendingAction) game.stage = "awaiting-post-roll";
+    payFrom(game, player, 50, "bank", { type: "jail-release", diceTotal: dice[0] + dice[1] });
+    if (!game.pendingAction) releaseFromJailAndMove(game, player, dice[0] + dice[1]);
     runBotLoop(game);
     return {};
   }

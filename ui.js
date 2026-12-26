@@ -290,6 +290,17 @@ function renderActions() {
     const proposer = STATE.players.find(p => p.id === pa.fromPlayerId);
     const responder = STATE.players.find(p => p.id === pa.toPlayerId);
     html = '<div class="muted">Waiting on ' + esc(responder.name) + ' to respond to a trade offer from ' + esc(proposer.name) + '...</div>';
+  } else if (pa && pa.type === "owe-debt" && pa.playerId === human.id) {
+    const creditorName = pa.creditorId === "bank" ? "the Bank" : esc((STATE.players.find(p => p.id === pa.creditorId) || {}).name);
+    const short = Math.max(0, pa.amount - human.cash);
+    html += '<div class="actions-row"><span>You owe $' + pa.amount + ' to ' + creditorName +
+      '. Mortgage properties or sell buildings below to raise cash' + (short > 0 ? ' (need $' + short + ' more)' : '') + '.</span></div>' +
+      '<div class="actions-row">' +
+      '<button' + (human.cash < pa.amount ? ' disabled' : '') + ' onclick="call(\\'/api/debt/settle\\',{})">Pay $' + pa.amount + '</button>' +
+      '<button onclick="call(\\'/api/debt/bankrupt\\',{})">Declare Bankruptcy</button></div>';
+  } else if (pa && pa.type === "owe-debt") {
+    const debtor = STATE.players.find(p => p.id === pa.playerId);
+    html = '<div class="muted">Waiting on ' + esc(debtor.name) + ' to raise $' + pa.amount + '...</div>';
   } else if (isMyTurn()) {
     if (human.inJail) {
       html += '<div class="actions-row"><span>You are in Jail.</span> ' +
@@ -408,7 +419,10 @@ function renderLobbyView() {
       '</td></tr>').join("") +
     '</table>';
 
-  if (!joined) {
+  const full = STATE.seats.every((s) => s.taken);
+  if (!joined && full) {
+    html += '<div class="muted">All 4 seats are taken. You can watch once the game starts.</div>';
+  } else if (!joined) {
     html += '<div class="actions-row"><input type="text" id="join-name" placeholder="Your name" maxlength="20"> <button onclick="joinLobby()">Join Game</button></div>';
   } else if (YOU.isHost) {
     html += '<div class="actions-row"><button onclick="call(\\'/api/lobby/start\\',{})">Start Game Now</button> <button onclick="call(\\'/api/lobby/leave\\',{})">Leave Seat</button></div>';
