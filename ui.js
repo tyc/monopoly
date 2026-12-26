@@ -16,8 +16,14 @@ export function renderPage(BOARD, GROUP_COLORS) {
   }
   .screen { max-width: none; width: 100%; margin: 0; }
   .title { font-size: 1.3rem; letter-spacing: .3em; text-align: center; color: #7CFC9A; text-shadow: 0 0 6px #33ff6688; margin-bottom: .75rem; }
-  .columns { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1rem; align-items: start; }
-  @media (max-width: 1000px) { .columns { grid-template-columns: 1fr; } }
+  .columns {
+    display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1rem; align-items: start;
+    grid-template-areas: "left mid right" "left chat chat";
+  }
+  .col-left { grid-area: left; } .col-mid { grid-area: mid; } .col-right { grid-area: right; } .col-chat { grid-area: chat; }
+  @media (max-width: 1000px) {
+    .columns { grid-template-columns: 1fr; grid-template-areas: "left" "mid" "right" "chat"; }
+  }
   .panel { border: 1px solid #1f6b35; background: #0e140e; padding: .6rem .75rem; margin-bottom: 1rem; border-radius: 4px; }
   .panel h2 { margin: 0 0 .5rem 0; font-size: .85rem; letter-spacing: .15em; color: #7CFC9A; border-bottom: 1px dashed #1f6b35; padding-bottom: .3rem; }
   .board-list { display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(10, auto); grid-auto-flow: column; gap: 0 1rem; }
@@ -78,7 +84,7 @@ export function renderPage(BOARD, GROUP_COLORS) {
     </div>
 
     <div class="columns">
-      <div>
+      <div class="col-left">
         <div class="panel players">
           <h2>PLAYERS</h2>
           <table id="players-table"></table>
@@ -88,13 +94,13 @@ export function renderPage(BOARD, GROUP_COLORS) {
           <div id="manage"></div>
         </div>
       </div>
-      <div>
+      <div class="col-mid">
         <div class="panel">
           <h2>LOG</h2>
           <div class="log" id="log"></div>
         </div>
       </div>
-      <div>
+      <div class="col-right">
         <div class="panel">
           <h2>ACTIONS</h2>
           <div id="actions"></div>
@@ -104,13 +110,14 @@ export function renderPage(BOARD, GROUP_COLORS) {
           <div id="trade"></div>
         </div>
       </div>
+      <div class="col-chat">
+        <div class="panel">
+          <h2>CHAT</h2>
+          <div class="log" id="chat-log"></div>
+          <div class="actions-row"><input type="text" id="chat-input" placeholder="Say something..." maxlength="300" style="width:75%;max-width:none" onkeydown="if(event.key==='Enter')sendChat()"> <button onclick="sendChat()">Send</button></div>
+        </div>
+      </div>
     </div>
-  </div>
-
-  <div class="panel">
-    <h2>CHAT</h2>
-    <div class="log" id="chat-log"></div>
-    <div class="actions-row"><input type="text" id="chat-input" placeholder="Say something..." maxlength="300" style="width:75%;max-width:none" onkeydown="if(event.key==='Enter')sendChat()"> <button onclick="sendChat()">Send</button></div>
   </div>
 </div>
 
