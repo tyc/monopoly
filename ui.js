@@ -361,6 +361,11 @@ function renderManage() {
   if (!human) { el.innerHTML = '<span class="muted">You are spectating.</span>'; return; }
   const owned = Object.keys(STATE.properties).map(Number).filter(i => STATE.properties[i].owner === human.id);
   if (!owned.length) { el.innerHTML = '<span class="muted">You own no properties yet.</span>'; return; }
+  // Group by color group (or "railroad"/"utility"), ordered by each group's first appearance on the board.
+  const groupKey = (i) => BOARD[i].group || BOARD[i].type;
+  const groupOrder = {};
+  BOARD.forEach((s, i) => { const k = groupKey(i); if (!(k in groupOrder)) groupOrder[k] = i; });
+  owned.sort((a, b) => groupOrder[groupKey(a)] - groupOrder[groupKey(b)] || a - b);
   el.innerHTML = owned.map(i => {
     const space = BOARD[i];
     const prop = STATE.properties[i];
