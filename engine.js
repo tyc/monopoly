@@ -584,8 +584,10 @@ function botsCounterBid(game) {
 function maybeFinalizeAuction(game) {
   const pa = game.pendingAction;
   if (!pa || pa.type !== "auction") return;
+  // Whoever currently holds the top bid doesn't need to act again for the auction to end in their
+  // favor — only check whether anyone ELSE could still outbid them.
   const stillIn = game.players.filter(
-    (p) => p.isHuman && !p.bankrupt && !pa.passedPlayerIds.includes(p.id) && p.cash > pa.currentBid
+    (p) => p.id !== pa.currentBidderId && p.isHuman && !p.bankrupt && !pa.passedPlayerIds.includes(p.id) && p.cash > pa.currentBid
   );
   if (stillIn.length > 0) return;
   const space = BOARD[pa.spaceIndex];
