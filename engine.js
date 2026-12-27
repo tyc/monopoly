@@ -186,6 +186,20 @@ function postRollStage(game) {
   return player.consecutiveDoubles > 0 && player.consecutiveDoubles < 3 ? "awaiting-roll" : "awaiting-post-roll";
 }
 
+// Settles the stage once a roll/landing/debt has fully resolved (pendingAction clear). If the
+// still-current player just went bankrupt as part of that resolution — e.g. they rolled doubles,
+// landed on unpayable rent, and couldn't cover it — they can never take the "roll again" or
+// "end turn" action postRollStage would normally hand them, which would freeze the game on them
+// forever. So a bankrupt current player is skipped via nextPlayer() instead of given a stage.
+function settleStage(game, fallbackStage) {
+  if (game.pendingAction) return;
+  if (currentPlayer(game).bankrupt) {
+    nextPlayer(game);
+  } else {
+    game.stage = typeof fallbackStage === "function" ? fallbackStage(game) : fallbackStage;
+  }
+}
+
 function rollTwo() {
   return [1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)];
 }
@@ -389,20 +403,28 @@ function chainPayments(game, payments, index) {
 function releaseFromJailAndMove(game, player, diceTotal) {
   player.inJail = false;
   player.jailTurns = 0;
-  movePlayer(game, player, diceTotal);
-  resolveLanding(game, player);
-  if (!game.pendingAction) game.stage = "awaiting-post-roll";
+  // The $50 bail itself can bankrupt a player with no other assets; don't move or charge rent to
+  // someone who's already out of the game.
+  if (!player.bankrupt) {
+    movePlayer(game, player, diceTotal);
+    resolveLanding(game, player);
+  }
+  settleStage(game, "awaiting-post-roll");
 }
 
 // Continues whatever a resolved debt was blocking (a jail release, or the rest of a payment
-// chain), then restores the normal stage once nothing is pending.
+// chain), then restores the normal stage once nothing is pending. A jail release already settles
+// its own stage (jail-escape doubles don't grant a reroll), so don't also apply postRollStage on
+// top of it — that would incorrectly reconsider doubles rolled earlier in the same turn.
 function resumeAfterDebt(game, player, resume) {
   if (resume && resume.type === "jail-release") {
     releaseFromJailAndMove(game, player, resume.diceTotal);
-  } else if (resume && resume.type === "payment-chain") {
+    return;
+  }
+  if (resume && resume.type === "payment-chain") {
     chainPayments(game, resume.payments, resume.index);
   }
-  if (!game.pendingAction && game.phase === "playing") game.stage = postRollStage(game);
+  if (game.phase === "playing") settleStage(game, postRollStage);
 }
 
 export function settleDebt(game, sessionId) {
@@ -435,7 +457,7 @@ export function declareBankruptcy(game, sessionId) {
   if (game.phase === "playing" && resume && resume.type === "payment-chain") {
     chainPayments(game, resume.payments, resume.index);
   }
-  if (!game.pendingAction && game.phase === "playing") game.stage = postRollStage(game);
+  if (game.phase === "playing") settleStage(game, postRollStage);
   runBotLoop(game);
   return {};
 }
@@ -671,7 +693,7 @@ function doRoll(game, player) {
   }
   movePlayer(game, player, dice[0] + dice[1]);
   resolveLanding(game, player);
-  if (!game.pendingAction) game.stage = postRollStage(game);
+  settleStage(game, postRollStage);
 }
 
 export function roll(game, sessionId) {
@@ -1005,7 +1027,7 @@ export function jailRoll(game, sessionId) {
     addLog(game, `${player.name} rolled doubles and got out of jail!`);
     movePlayer(game, player, dice[0] + dice[1]);
     resolveLanding(game, player);
-    if (!game.pendingAction) game.stage = "awaiting-post-roll";
+    settleStage(game, "awaiting-post-roll");
     runBotLoop(game);
     return {};
   }
@@ -1065,17 +1087,19 @@ function botTurnJailDecision(game, bot) {
       movePlayer(game, bot, dice[0] + dice[1]);
       resolveLanding(game, bot);
       botResolveAwaitBuy(game, bot);
-      if (!game.pendingAction) game.stage = "awaiting-post-roll";
+      settleStage(game, "awaiting-post-roll");
       return;
     }
     if (bot.jailTurns >= 3) {
       payFrom(game, bot, 50, "bank");
       bot.inJail = false;
       bot.jailTurns = 0;
-      movePlayer(game, bot, dice[0] + dice[1]);
-      resolveLanding(game, bot);
-      botResolveAwaitBuy(game, bot);
-      if (!game.pendingAction) game.stage = "awaiting-post-roll";
+      if (!bot.bankrupt) {
+        movePlayer(game, bot, dice[0] + dice[1]);
+        resolveLanding(game, bot);
+        botResolveAwaitBuy(game, bot);
+      }
+      settleStage(game, "awaiting-post-roll");
       return;
     }
     // Stays in jail; turn ends.
