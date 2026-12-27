@@ -66,6 +66,7 @@ export function renderPage(BOARD, GROUP_COLORS) {
   .cursor { display: inline-block; width: 7px; height: 1em; background: #33ff66; animation: blink 1s steps(1) infinite; vertical-align: middle; }
   @keyframes blink { 50% { opacity: 0; } }
   #share-link { width: 24rem; max-width: 60vw; }
+  .footer { text-align: center; color: #3a7a4f; font-size: .72rem; margin-top: 1.2rem; opacity: .8; }
 </style>
 </head>
 <body>
@@ -120,6 +121,7 @@ export function renderPage(BOARD, GROUP_COLORS) {
       </div>
     </div>
   </div>
+  <div class="footer">Made in Cologne by Tehn Yit Chin &middot; v1.0</div>
 </div>
 
 <script>
