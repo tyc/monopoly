@@ -88,6 +88,7 @@ export function renderPage(BOARD, GROUP_COLORS) {
         <div class="panel players">
           <h2>PLAYERS</h2>
           <table id="players-table"></table>
+          <div id="cash-chart"></div>
         </div>
         <div class="panel">
           <h2>MANAGE PROPERTIES</h2>
@@ -247,6 +248,25 @@ function renderPlayers() {
     return '<tr class="' + cur + '"><td class="p' + i + '">' + esc(p.name) + youTag + jail + (p.bankrupt?" [OUT]":"") + '</td><td>$' + p.cash + '</td><td>' + ownedCount + ' props</td></tr>';
   }).join("");
   t.innerHTML = "<tr><th>Player</th><th>Cash</th><th>Owns</th></tr>" + rows;
+}
+
+function renderCashChart() {
+  const el = document.getElementById("cash-chart");
+  const hist = STATE.cashHistory || [];
+  if (hist.length < 2) { el.innerHTML = ""; return; }
+  const w = 400, h = 110, pad = 4;
+  const n = STATE.players.length;
+  let min = 0, max = 1;
+  for (const snap of hist) for (const v of snap) { if (v < min) min = v; if (v > max) max = v; }
+  const stepX = (w - pad * 2) / (hist.length - 1);
+  const scaleY = (v) => h - pad - ((v - min) / (max - min || 1)) * (h - pad * 2);
+  let svg = '<svg viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" style="width:100%;height:110px;display:block;margin-top:.5rem;">';
+  for (let pi = 0; pi < n; pi++) {
+    const pts = hist.map((snap, i) => (pad + i * stepX).toFixed(1) + ',' + scaleY(snap[pi]).toFixed(1)).join(' ');
+    svg += '<polyline points="' + pts + '" fill="none" stroke="' + PLAYER_COLORS[pi] + '" stroke-width="1.5" />';
+  }
+  svg += '</svg>';
+  el.innerHTML = svg;
 }
 
 function renderLog() {
@@ -481,6 +501,7 @@ function render() {
   renderStatus();
   renderBoard();
   renderPlayers();
+  renderCashChart();
   renderLog();
   renderActions();
   renderManage();

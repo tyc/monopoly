@@ -129,6 +129,7 @@ export function newGame(players, chat) {
     lastDice: [0, 0],
     log: [],
     chat: chat || [],
+    cashHistory: [],
     housesLeft: 32,
     hotelsLeft: 12,
     chanceDeck: shuffledIndexes(CHANCE_CARDS.length),
@@ -138,6 +139,7 @@ export function newGame(players, chat) {
     winnerId: null,
     tradeRejections: {},
   };
+  recordCashSnapshot(game);
   addLog(game, "The game has started. Good luck!");
   return game;
 }
@@ -833,6 +835,14 @@ function nextPlayer(game) {
   game.currentPlayerIndex = idx;
   game.stage = "awaiting-roll";
   game.lastDice = [0, 0];
+  recordCashSnapshot(game);
+}
+
+// One entry per turn boundary: each player's cash, in player order, for the "ticker" chart.
+function recordCashSnapshot(game) {
+  game.cashHistory = game.cashHistory || [];
+  game.cashHistory.push(game.players.map((p) => p.cash));
+  if (game.cashHistory.length > 200) game.cashHistory.splice(0, game.cashHistory.length - 200);
 }
 
 export function endTurn(game, sessionId) {
