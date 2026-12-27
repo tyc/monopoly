@@ -1023,14 +1023,14 @@ function botTurnStep(game) {
   }
 }
 
-// Caps how many consecutive bot steps run within a single request (e.g. Workers CPU-time
-// limits). When all humans are bankrupt or disconnected, bots can play indefinitely with no
-// stopping point, so the client polls /api/continue to resume past this cap.
+// Advances at most one bot step per call, rather than resolving a whole bot cascade at once.
+// This keeps any single request cheap (no Workers CPU-time risk even with all-bot games that
+// never naturally stop) and, since the client re-polls /api/continue on a fixed interval
+// whenever a bot is up, makes each bot's actions appear paced rather than instant — so players
+// (and spectators) can actually follow what bots are doing turn by turn.
 export function runBotLoop(game) {
-  let guard = 0;
-  while (game.phase === "playing" && !game.pendingAction && !currentPlayer(game).isHuman && guard < 500) {
+  if (game.phase === "playing" && !game.pendingAction && !currentPlayer(game).isHuman) {
     botTurnStep(game);
-    guard++;
   }
-  return { guardHit: guard >= 500 };
+  return {};
 }

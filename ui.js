@@ -487,11 +487,13 @@ function render() {
   renderTrade();
 }
 
+// Bots advance one step at a time server-side (see runBotLoop in engine.js), so this interval
+// is what actually paces how fast a bot's turn visibly plays out.
 setInterval(() => {
   if (STATE && STATE.phase === "playing" && !STATE.pendingAction && currentIsBot()) {
     call("/api/continue", {});
   }
-}, 1500);
+}, 300);
 
 setInterval(() => {
   if (STATE && STATE.phase === "lobby") tickLobbyCountdown();
