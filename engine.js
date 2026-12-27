@@ -71,6 +71,10 @@ function mkPlayer(id, name, isHuman, sessionId) {
     id, name, isHuman, sessionId,
     cash: 1500, position: 0, inJail: false, jailTurns: 0,
     jailCards: { chance: false, chest: false }, bankrupt: false, consecutiveDoubles: 0,
+    // Only read by ai.js, for bots: 0 plays it safe (big cash buffer, slow to build or deal),
+    // 1 plays it loose (thin buffer, builds and trades readily). Randomized once per game so
+    // bots don't all play identically; irrelevant for human players.
+    aggressiveness: Math.random(),
   };
 }
 

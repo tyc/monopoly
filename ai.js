@@ -1,10 +1,17 @@
 import { BOARD, groupIndexes } from "./board.js";
 
-const CASH_RESERVE = 150;
+// How much cash a bot insists on keeping untouched, scaled by its personality: a cautious bot
+// (aggressiveness near 0) hoards up to $300, a loose one (near 1) is comfortable down to $50.
+// Randomized once per bot per game (see mkPlayer in engine.js) so bots don't all play identically.
+function cashReserve(player) {
+  const aggressiveness = player.aggressiveness ?? 0.5;
+  return Math.round(300 - aggressiveness * 250);
+}
 
 export function botShouldBuy(game, player, spaceIndex) {
   const space = BOARD[spaceIndex];
-  if (player.cash - space.price < CASH_RESERVE) return player.cash >= space.price && Math.random() < 0.15;
+  const reserve = cashReserve(player);
+  if (player.cash - space.price < reserve) return player.cash >= space.price && Math.random() < 0.15;
   return true;
 }
 
@@ -12,26 +19,27 @@ export function botShouldBuy(game, player, spaceIndex) {
 export function botAuctionMax(game, bot, spaceIndex) {
   const space = BOARD[spaceIndex];
   const base = space.price || 100;
-  let value = base * (0.5 + Math.random() * 0.6);
+  const aggressiveness = bot.aggressiveness ?? 0.5;
+  let value = base * (0.4 + aggressiveness * 0.4 + Math.random() * 0.4);
   // Bots value a property more if it would complete (or nearly complete) a color group they own.
   if (space.group) {
     const idxs = groupIndexes(space.group);
     const ownedByBot = idxs.filter((i) => game.properties[i] && game.properties[i].owner === bot.id).length;
     if (ownedByBot === idxs.length - 1) value = base * (1.1 + Math.random() * 0.4);
   }
-  const affordable = bot.cash - CASH_RESERVE;
+  const affordable = bot.cash - cashReserve(bot);
   return Math.max(0, Math.min(Math.round(value), affordable));
 }
 
 export function botJailDecision(bot) {
   if (bot.jailCards.chance || bot.jailCards.chest) return "card";
-  if (bot.cash - 50 >= CASH_RESERVE) return "pay";
+  if (bot.cash - 50 >= cashReserve(bot)) return "pay";
   return "roll";
 }
 
 // Returns a list of {spaceIndex} to build on this turn, one house at a time logic handled by engine.
 export function botWantsToBuild(game, bot) {
-  if (bot.cash < CASH_RESERVE + 100) return null;
+  if (bot.cash < cashReserve(bot) + 100) return null;
   const groups = new Set(Object.values(BOARD).map((s) => s.group).filter(Boolean));
   for (const group of groups) {
     const idxs = groupIndexes(group);
@@ -69,8 +77,9 @@ export function botWantsToTrade(game, bot) {
     if (rejections >= 5) continue;
 
     const basePrice = BOARD[target].price || 100;
-    const maxCash = Math.max(0, bot.cash - CASH_RESERVE);
-    const multiplier = 1.5 + rejections * 0.4;
+    const aggressiveness = bot.aggressiveness ?? 0.5;
+    const maxCash = Math.max(0, bot.cash - cashReserve(bot));
+    const multiplier = 1.2 + aggressiveness * 0.6 + rejections * 0.4;
     const offerCash = Math.min(maxCash, Math.round(basePrice * multiplier));
     if (offerCash < Math.round(basePrice * 0.75)) continue;
 
@@ -116,5 +125,9 @@ export function botTradeResponse(game, bot, trade) {
   }
   const bgetsValue = side(trade.offerCash, trade.offerProperties);
   const bgivesValue = side(trade.requestCash, trade.requestProperties);
-  return bgetsValue >= bgivesValue * 0.95;
+  // An aggressive bot will accept a deal down to 15% under fair value to close it; a cautious one
+  // holds out for a 5% premium.
+  const aggressiveness = bot.aggressiveness ?? 0.5;
+  const threshold = 1.05 - aggressiveness * 0.2;
+  return bgetsValue >= bgivesValue * threshold;
 }

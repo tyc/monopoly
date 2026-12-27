@@ -248,7 +248,9 @@ function renderPlayers() {
     const jail = p.inJail ? " (JAIL)" : "";
     const youTag = p.id === myId ? " (you)" : "";
     const loc = p.bankrupt ? "-" : esc(BOARD[p.position].abbr);
-    return '<tr class="' + cur + '"><td class="p' + i + '">' + esc(p.name) + youTag + jail + (p.bankrupt?" [OUT]":"") + '</td><td>$' + p.cash + '</td><td>' + ownedCount + ' props</td><td>' + loc + '</td></tr>';
+    const style = p.isHuman || p.aggressiveness == null ? "" :
+      " (" + (p.aggressiveness > 0.66 ? "aggressive" : p.aggressiveness < 0.33 ? "cautious" : "balanced") + ")";
+    return '<tr class="' + cur + '"><td class="p' + i + '">' + esc(p.name) + youTag + style + jail + (p.bankrupt?" [OUT]":"") + '</td><td>$' + p.cash + '</td><td>' + ownedCount + ' props</td><td>' + loc + '</td></tr>';
   }).join("");
   t.innerHTML = "<tr><th>Player</th><th>Cash</th><th>Owns</th><th>Loc</th></tr>" + rows;
 }
