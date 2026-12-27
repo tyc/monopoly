@@ -245,9 +245,10 @@ function renderPlayers() {
     const ownedCount = Object.values(STATE.properties).filter(pr => pr.owner === p.id).length;
     const jail = p.inJail ? " (JAIL)" : "";
     const youTag = p.id === myId ? " (you)" : "";
-    return '<tr class="' + cur + '"><td class="p' + i + '">' + esc(p.name) + youTag + jail + (p.bankrupt?" [OUT]":"") + '</td><td>$' + p.cash + '</td><td>' + ownedCount + ' props</td></tr>';
+    const loc = p.bankrupt ? "-" : esc(BOARD[p.position].abbr);
+    return '<tr class="' + cur + '"><td class="p' + i + '">' + esc(p.name) + youTag + jail + (p.bankrupt?" [OUT]":"") + '</td><td>$' + p.cash + '</td><td>' + ownedCount + ' props</td><td>' + loc + '</td></tr>';
   }).join("");
-  t.innerHTML = "<tr><th>Player</th><th>Cash</th><th>Owns</th></tr>" + rows;
+  t.innerHTML = "<tr><th>Player</th><th>Cash</th><th>Owns</th><th>Loc</th></tr>" + rows;
 }
 
 function renderCashChart() {
