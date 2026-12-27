@@ -121,7 +121,7 @@ export function renderPage(BOARD, GROUP_COLORS) {
       </div>
     </div>
   </div>
-  <div class="footer">Made in Cologne by Tehn Yit Chin &middot; v1.0</div>
+  <div class="footer">Made in Cologne by Tehn Yit Chin &middot; v1.1</div>
 </div>
 
 <script>
