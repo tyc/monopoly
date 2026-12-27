@@ -375,6 +375,8 @@ function chainPayments(game, payments, index) {
     const { payerId, toId, amount } = payments[index];
     const payer = game.players.find((p) => p.id === payerId);
     if (!payer || payer.bankrupt) continue;
+    const toName = toId === "bank" ? "the Bank" : (game.players.find((p) => p.id === toId) || {}).name;
+    addLog(game, `${payer.name} pays $${amount} to ${toName}.`);
     payFrom(game, payer, amount, toId, { type: "payment-chain", payments, index: index + 1 });
     if (game.pendingAction) return;
   }
@@ -410,7 +412,8 @@ export function settleDebt(game, sessionId) {
     const owner = game.players.find((p) => p.id === pa.creditorId);
     owner.cash += pa.amount;
   }
-  addLog(game, `${player.name} paid $${pa.amount}.`);
+  const creditorName = pa.creditorId === "bank" ? "the Bank" : (game.players.find((p) => p.id === pa.creditorId) || {}).name;
+  addLog(game, `${player.name} paid $${pa.amount} to ${creditorName}.`);
   game.pendingAction = null;
   resumeAfterDebt(game, player, pa.resume);
   runBotLoop(game);
@@ -465,7 +468,8 @@ function applyCard(game, player, card, deckName, cardIdx) {
         startBuyDecision(game, player, target);
       } else if (prop.owner !== player.id) {
         const rent = computeRent(game, target, 0) * 2;
-        addLog(game, `${player.name} owes double rent: $${rent}.`);
+        const owner = game.players.find((p) => p.id === prop.owner);
+        addLog(game, `${player.name} owes ${owner.name} double rent: $${rent}.`);
         payFrom(game, player, rent, prop.owner);
       }
       return finishCardKeep();
@@ -480,7 +484,8 @@ function applyCard(game, player, card, deckName, cardIdx) {
       } else if (prop.owner !== player.id) {
         const dice = rollTwo();
         const rent = (dice[0] + dice[1]) * 10;
-        addLog(game, `${player.name} rolled ${dice[0]}+${dice[1]} and owes $${rent}.`);
+        const owner = game.players.find((p) => p.id === prop.owner);
+        addLog(game, `${player.name} rolled ${dice[0]}+${dice[1]} and owes ${owner.name} $${rent}.`);
         payFrom(game, player, rent, prop.owner);
       }
       return finishCardKeep();
@@ -514,7 +519,10 @@ function applyCard(game, player, card, deckName, cardIdx) {
         if (game.properties[i].owner !== player.id) continue;
         total += game.properties[i].hotel ? card.perHotel : game.properties[i].houses * card.perHouse;
       }
-      if (total > 0) payFrom(game, player, total, "bank");
+      if (total > 0) {
+        addLog(game, `${player.name} owes the Bank $${total} for repairs.`);
+        payFrom(game, player, total, "bank");
+      }
       return finishCardKeep();
     }
     case "get-out-of-jail-free":
@@ -612,7 +620,7 @@ function resolveLanding(game, player) {
       break;
     case "tax": {
       const paid = payFrom(game, player, space.amount, "bank");
-      if (paid) addLog(game, `${player.name} paid $${space.amount} ${space.name}.`);
+      if (paid) addLog(game, `${player.name} paid $${space.amount} ${space.name} to the Bank.`);
       break;
     }
     case "chance":
@@ -634,7 +642,8 @@ function resolveLanding(game, player) {
         const dice = game.lastDice;
         const rent = computeRent(game, player.position, dice[0] + dice[1]);
         if (rent > 0) {
-          addLog(game, `${player.name} owes $${rent} rent for ${space.name}.`);
+          const owner = game.players.find((p) => p.id === prop.owner);
+          addLog(game, `${player.name} owes ${owner.name} $${rent} rent for ${space.name}.`);
           payFrom(game, player, rent, prop.owner);
         }
       }
