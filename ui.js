@@ -318,10 +318,17 @@ function renderActions() {
       '<button onclick="call(\\'/api/trade/respond\\',{accept:false})">Reject</button></div>';
   } else if (pa && pa.type === "auction") {
     const space = BOARD[pa.spaceIndex];
-    html += '<div class="actions-row"><span>AUCTION: ' + esc(space.name) + ' — top bid so far: $' + pa.aiTopBid + '</span></div>' +
-      '<div class="actions-row"><input type="number" id="bid-amt" min="' + (pa.aiTopBid+1) + '" placeholder="your bid"> ' +
-      '<button onclick="call(\\'/api/auction/bid\\',{amount:Number(document.getElementById(\\'bid-amt\\').value)})">Bid</button>' +
-      '<button onclick="call(\\'/api/auction/pass\\',{})">Pass</button></div>';
+    const passed = (pa.passedPlayerIds || []).includes(human.id);
+    const bidderName = pa.currentBidderId ? esc((STATE.players.find(p => p.id === pa.currentBidderId) || {}).name) : "no one yet";
+    const current = pa.currentBid ? '$' + pa.currentBid + ' by ' + bidderName : "no bids yet";
+    if (passed) {
+      html += '<div class="muted">AUCTION: ' + esc(space.name) + ' — current bid ' + current + '. You passed.</div>';
+    } else {
+      html += '<div class="actions-row"><span>AUCTION: ' + esc(space.name) + ' — current bid ' + current + '</span></div>' +
+        '<div class="actions-row"><input type="number" id="bid-amt" min="' + (pa.currentBid+1) + '" placeholder="your bid"> ' +
+        '<button onclick="call(\\'/api/auction/bid\\',{amount:Number(document.getElementById(\\'bid-amt\\').value)})">Bid</button>' +
+        '<button onclick="call(\\'/api/auction/pass\\',{})">Pass</button></div>';
+    }
   } else if (pa && pa.type === "trade-offer") {
     const proposer = STATE.players.find(p => p.id === pa.fromPlayerId);
     const responder = STATE.players.find(p => p.id === pa.toPlayerId);

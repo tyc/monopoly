@@ -106,8 +106,14 @@ export function sanitizeForClient(game, sessionId) {
   }
   const players = game.players.map(({ sessionId: _sid, ...rest }) => rest);
   const myPlayer = game.players.find((p) => p.sessionId === sessionId);
+  // Never leak bots' hidden auction ceilings to any client.
+  let pendingAction = game.pendingAction;
+  if (pendingAction && pendingAction.type === "auction") {
+    const { botMaxes: _botMaxes, ...rest } = pendingAction;
+    pendingAction = rest;
+  }
   return {
-    game: { ...game, players },
+    game: { ...game, players, pendingAction },
     you: { playerId: myPlayer ? myPlayer.id : null },
   };
 }
@@ -527,19 +533,72 @@ function startBuyDecision(game, player, spaceIndex) {
   game.pendingAction = { type: "await-buy", playerId: player.id, spaceIndex };
 }
 
+// Open, ascending (English-style) auction per the official rules: bidding stays open to anyone
+// (any player, even one who declined to buy) until nobody will go higher. Bots never reveal their
+// true ceiling up front — each one only raises incrementally, so a human bidder has to guess how
+// far they'll go rather than simply topping a published maximum by $1. `botMaxes` (each bot's
+// hidden willingness-to-pay) is stripped out before the pendingAction reaches any client — see
+// sanitizeForClient.
 export function startAuction(game, spaceIndex) {
   const bots = game.players.filter((p) => !p.bankrupt && !p.isHuman);
-  let aiTopBid = 0;
-  let aiTopBidderId = null;
-  for (const bot of bots) {
-    const bid = botAuctionMax(game, bot, spaceIndex);
-    if (bid > aiTopBid) {
-      aiTopBid = bid;
-      aiTopBidderId = bot.id;
-    }
-  }
-  game.pendingAction = { type: "auction", spaceIndex, aiTopBid, aiTopBidderId };
+  const botMaxes = {};
+  for (const bot of bots) botMaxes[bot.id] = botAuctionMax(game, bot, spaceIndex);
+  game.pendingAction = { type: "auction", spaceIndex, currentBid: 0, currentBidderId: null, botMaxes, passedPlayerIds: [] };
   addLog(game, `Auction started for ${BOARD[spaceIndex].name}.`);
+  botsCounterBid(game);
+  maybeFinalizeAuction(game);
+}
+
+// Lets bots react to the current price, each raising by a modest increment (never straight to
+// their max) as long as they're still willing and able to beat the current bid. Repeats until no
+// bot wants to go further, simulating the back-and-forth of a live auction floor.
+function botsCounterBid(game) {
+  const pa = game.pendingAction;
+  const space = BOARD[pa.spaceIndex];
+  for (let round = 0; round < 200; round++) {
+    let bestBotId = null;
+    let bestBid = pa.currentBid;
+    for (const id of Object.keys(pa.botMaxes)) {
+      if (id === pa.currentBidderId) continue;
+      const max = pa.botMaxes[id];
+      if (max <= pa.currentBid) continue;
+      const step = Math.max(10, Math.round((pa.currentBid || space.price) * 0.1));
+      const bid = Math.min(max, pa.currentBid + step);
+      if (bid > bestBid) {
+        bestBid = bid;
+        bestBotId = id;
+      }
+    }
+    if (bestBotId === null) return;
+    pa.currentBid = bestBid;
+    pa.currentBidderId = bestBotId;
+    const bot = game.players.find((p) => p.id === bestBotId);
+    addLog(game, `${bot.name} bids $${bestBid} for ${space.name}.`);
+  }
+}
+
+// The auction can only progress while some human might still raise it; once every eligible human
+// has either passed or can't afford to beat the current bid (and bots have already had their say
+// via botsCounterBid), it resolves on its own — critical for bot-only games, where no one would
+// ever click Bid/Pass to end it.
+function maybeFinalizeAuction(game) {
+  const pa = game.pendingAction;
+  if (!pa || pa.type !== "auction") return;
+  const stillIn = game.players.filter(
+    (p) => p.isHuman && !p.bankrupt && !pa.passedPlayerIds.includes(p.id) && p.cash > pa.currentBid
+  );
+  if (stillIn.length > 0) return;
+  const space = BOARD[pa.spaceIndex];
+  if (pa.currentBidderId) {
+    const bidder = game.players.find((p) => p.id === pa.currentBidderId);
+    bidder.cash -= pa.currentBid;
+    game.properties[pa.spaceIndex].owner = bidder.id;
+    addLog(game, `${bidder.name} won the auction for ${space.name} at $${pa.currentBid}.`);
+  } else {
+    addLog(game, `No bids. ${space.name} remains unowned.`);
+  }
+  game.pendingAction = null;
+  game.stage = postRollStage(game);
 }
 
 function resolveLanding(game, player) {
@@ -640,14 +699,15 @@ export function auctionBid(game, sessionId, amount) {
   if (!pa || pa.type !== "auction") return { error: "No auction in progress." };
   const bidder = game.players.find((p) => p.sessionId === sessionId && !p.bankrupt);
   if (!bidder) return { error: "You are not in this game." };
+  if (pa.passedPlayerIds.includes(bidder.id)) return { error: "You've already passed on this auction." };
   amount = Math.round(Number(amount));
-  if (!(amount > pa.aiTopBid)) return { error: "Bid must exceed the current top bid of $" + pa.aiTopBid + "." };
+  if (!(amount > pa.currentBid)) return { error: "Bid must exceed the current bid of $" + pa.currentBid + "." };
   if (amount > bidder.cash) return { error: "You don't have that much cash." };
-  bidder.cash -= amount;
-  game.properties[pa.spaceIndex].owner = bidder.id;
-  addLog(game, `${bidder.name} won the auction for ${BOARD[pa.spaceIndex].name} at $${amount}.`);
-  game.pendingAction = null;
-  game.stage = postRollStage(game);
+  pa.currentBid = amount;
+  pa.currentBidderId = bidder.id;
+  addLog(game, `${bidder.name} bids $${amount} for ${BOARD[pa.spaceIndex].name}.`);
+  botsCounterBid(game);
+  maybeFinalizeAuction(game);
   runBotLoop(game);
   return {};
 }
@@ -657,16 +717,11 @@ export function auctionPass(game, sessionId) {
   if (!pa || pa.type !== "auction") return { error: "No auction in progress." };
   const passer = game.players.find((p) => p.sessionId === sessionId && !p.bankrupt);
   if (!passer) return { error: "You are not in this game." };
-  if (pa.aiTopBidderId) {
-    const bidder = game.players.find((p) => p.id === pa.aiTopBidderId);
-    bidder.cash -= pa.aiTopBid;
-    game.properties[pa.spaceIndex].owner = bidder.id;
-    addLog(game, `${bidder.name} won the auction for ${BOARD[pa.spaceIndex].name} at $${pa.aiTopBid}.`);
-  } else {
-    addLog(game, `No bids. ${BOARD[pa.spaceIndex].name} remains unowned.`);
+  if (!pa.passedPlayerIds.includes(passer.id)) {
+    pa.passedPlayerIds.push(passer.id);
+    addLog(game, `${passer.name} passed on the auction for ${BOARD[pa.spaceIndex].name}.`);
   }
-  game.pendingAction = null;
-  game.stage = postRollStage(game);
+  maybeFinalizeAuction(game);
   runBotLoop(game);
   return {};
 }
