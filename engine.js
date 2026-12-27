@@ -902,6 +902,46 @@ function nextPlayer(game) {
   game.stage = "awaiting-roll";
   game.lastDice = [0, 0];
   recordCashSnapshot(game);
+  game.turnCount = (game.turnCount || 0) + 1;
+  maybeEndStalemate(game);
+}
+
+// The rulebook has no stalemate-breaker for ordinary play — in principle, two well-capitalized
+// players can trade rent back and forth forever if neither's cash ever dips below what they could
+// owe. Hasbro's own tournament rules handle exactly this with a time limit resolved by total
+// assets, so once a game runs unusually long without a winner, it's ended the same way: by net
+// worth (cash, plus properties at purchase price, plus houses/hotels at build cost).
+const STALEMATE_TURN_LIMIT = 300;
+
+function netWorth(game, player) {
+  let worth = player.cash;
+  for (const key of Object.keys(game.properties)) {
+    const i = Number(key);
+    const prop = game.properties[i];
+    if (prop.owner !== player.id) continue;
+    const space = BOARD[i];
+    worth += prop.mortgaged ? mortgageValue(i) : space.price;
+    if (space.type === "property") worth += prop.hotel ? space.houseCost * 5 : prop.houses * space.houseCost;
+  }
+  return worth;
+}
+
+function maybeEndStalemate(game) {
+  if (game.phase !== "playing" || game.turnCount < STALEMATE_TURN_LIMIT) return;
+  const active = activePlayers(game);
+  if (active.length <= 1) return;
+  let best = active[0];
+  let bestWorth = netWorth(game, best);
+  for (const p of active.slice(1)) {
+    const w = netWorth(game, p);
+    if (w > bestWorth) {
+      best = p;
+      bestWorth = w;
+    }
+  }
+  game.phase = "gameover";
+  game.winnerId = best.id;
+  addLog(game, `No winner after ${game.turnCount} turns — ${best.name} wins by net worth ($${bestWorth}).`);
 }
 
 // One entry per turn boundary: each player's cash, in player order, for the "ticker" chart.
@@ -979,6 +1019,26 @@ export function jailRoll(game, sessionId) {
 
 // --- Bot automation ---
 
+// Decides a bot's own pending buy-or-auction decision immediately, the same way whether it came
+// from an ordinary roll or from landing on a property right after a jail escape. Without this, a
+// bot that escapes jail (doubles, or paying after 3 failed attempts) and lands on an unowned
+// property would leave an unresolved "await-buy" pendingAction with no one around to ever decide
+// it — runBotLoop refuses to advance while any pendingAction is set, so the game hangs for good.
+function botResolveAwaitBuy(game, bot) {
+  const pa = game.pendingAction;
+  if (!pa || pa.type !== "await-buy" || pa.playerId !== bot.id) return;
+  if (botShouldBuy(game, bot, pa.spaceIndex)) {
+    const space = BOARD[pa.spaceIndex];
+    bot.cash -= space.price;
+    game.properties[pa.spaceIndex].owner = bot.id;
+    addLog(game, `${bot.name} bought ${space.name} for $${space.price}.`);
+    game.pendingAction = null;
+    game.stage = postRollStage(game);
+  } else {
+    startAuction(game, pa.spaceIndex);
+  }
+}
+
 function botTurnJailDecision(game, bot) {
   const decision = botJailDecision(bot);
   if (decision === "card") {
@@ -1000,6 +1060,7 @@ function botTurnJailDecision(game, bot) {
       bot.jailTurns = 0;
       movePlayer(game, bot, dice[0] + dice[1]);
       resolveLanding(game, bot);
+      botResolveAwaitBuy(game, bot);
       if (!game.pendingAction) game.stage = "awaiting-post-roll";
       return;
     }
@@ -1009,6 +1070,7 @@ function botTurnJailDecision(game, bot) {
       bot.jailTurns = 0;
       movePlayer(game, bot, dice[0] + dice[1]);
       resolveLanding(game, bot);
+      botResolveAwaitBuy(game, bot);
       if (!game.pendingAction) game.stage = "awaiting-post-roll";
       return;
     }
@@ -1031,19 +1093,7 @@ function botTurnStep(game) {
   }
   if (game.stage === "awaiting-roll") {
     doRoll(game, bot);
-    if (game.pendingAction && game.pendingAction.type === "await-buy") {
-      const pa = game.pendingAction;
-      if (botShouldBuy(game, bot, pa.spaceIndex)) {
-        const space = BOARD[pa.spaceIndex];
-        bot.cash -= space.price;
-        game.properties[pa.spaceIndex].owner = bot.id;
-        addLog(game, `${bot.name} bought ${space.name} for $${space.price}.`);
-        game.pendingAction = null;
-        game.stage = postRollStage(game);
-      } else {
-        startAuction(game, pa.spaceIndex);
-      }
-    }
+    botResolveAwaitBuy(game, bot);
     return;
   }
   if (game.stage === "awaiting-post-roll") {
