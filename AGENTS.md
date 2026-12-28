@@ -33,9 +33,41 @@ whole client) as a template string — there's no separate client bundle/build s
   only what's needed. A `resume` field on the pendingAction (`jail-release` or
   `payment-chain`) says what to continue once the debt is settled — see
   `handleShortfall`/`resumeAfterDebt`/`chainPayments` in engine.js.
-- Bots run synchronously in `runBotLoop()`, capped at 500 steps per call (Workers
-  CPU-time safety valve) and resuming via client-side polling of `/api/continue`
-  whenever the current player is a bot and nothing is pending.
+- Auction (`auction`): an open, ascending auction per the official rules, not a
+  single reveal-and-beat-it exchange. `pa.botMaxes` holds each bot's hidden
+  ceiling (computed once in `startAuction`, never recomputed) and is stripped
+  out in `sanitizeForClient` before it ever reaches a browser — don't add a
+  field to this pendingAction without checking whether it needs the same
+  treatment. `botsCounterBid()` lets bots raise incrementally in response to a
+  bid instead of jumping to their max. `pa.passedPlayerIds` tracks per-player
+  passes (passing drops you out, it doesn't end the auction for anyone still
+  in); `maybeFinalizeAuction()` resolves it once no remaining human can or will
+  outbid the current bidder — critical for bot-only games, where nobody is
+  around to click Bid/Pass.
+- **Whenever code is about to hand the stage back to `currentPlayer(game)`**
+  after a roll/landing/debt resolves (`postRollStage()` or a fixed string),
+  check whether that player just went bankrupt as part of the same resolution
+  first — a bankrupt player can never roll or end their own turn, and nothing
+  else was advancing it (only bots self-skip, via a bankruptcy check at the top
+  of `botTurnStep`). Use `settleStage(game, fallbackStage)` for this everywhere
+  it's needed (`doRoll`, jail-escape paths, `resumeAfterDebt`,
+  `declareBankruptcy`) rather than setting `game.stage` directly — it calls
+  `nextPlayer()` instead when the current player is bankrupt. Forgetting this
+  for a new payment/resolution path freezes the game on that player forever;
+  this exact bug shipped once already (a player going bankrupt right after
+  rolling doubles got stuck re-granted "roll again" forever).
+- Bots run **one step per call** in `runBotLoop()` (not a full cascade), paced
+  by the client polling `/api/continue` on a fixed interval whenever the
+  current player is a bot and nothing is pending — this is what makes a bot's
+  turn visibly play out turn-by-turn instead of resolving instantly, and keeps
+  any single request cheap. Each bot also has a random `aggressiveness` (0-1,
+  set once per game in `mkPlayer`) that `ai.js` uses to scale its cash buffer,
+  build eagerness, auction ceiling, and trade terms — so bots don't all play
+  identically.
+- If a game somehow runs 300 turns with no winner (two bots that can always
+  cover each other's worst-case rent could otherwise go forever — the official
+  rulebook has no stalemate-breaker for ordinary play), `maybeEndStalemate()`
+  ends it by net worth, the same way Hasbro's own tournament rules do.
 
 ## Multiplayer
 
@@ -69,6 +101,12 @@ whole client) as a template string — there's no separate client bundle/build s
   assume `STATE.players[0]` is "the human" — any seat can be any real session or
   a bot, and a visitor who never claimed a seat is a legitimate spectator
   (`me()` returns `null`).
+- Each `BOARD` space (board.js) carries a 3-letter `abbr` alongside `name`, used
+  for compact display (e.g. each player's current position in the Players
+  panel). Keep it in sync if a space's name ever changes.
+- `game.cashHistory` records every player's cash at each turn boundary (capped
+  at 200 entries, via `recordCashSnapshot()` in `nextPlayer()`), rendered as a
+  small line chart under the Players table.
 
 ## Testing changes
 
@@ -89,3 +127,11 @@ No test suite; verify changes with:
 `applet deploy` publishes directly; there's no staging step in this project.
 The app is **public** (`applet.jsonc`) — anyone with the link can play, so a bad
 deploy is immediately live for real users. Build-check and test locally first.
+
+## Versioning
+
+The footer in `ui.js` (`Made in Cologne by Tehn Yit Chin · vX.Y`) is the only
+version marker; bump it by hand when a change is meaningful enough to warrant
+one (no fixed cadence). Each released version gets an annotated git tag of the
+same name (`v1.0`, `v1.1`, ...) on the commit that introduced it, pushed to
+`origin` — e.g. `git tag -a v1.1 <commit> -m "v1.1" && git push origin v1.1`.
