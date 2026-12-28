@@ -41,6 +41,7 @@ export function renderPage(BOARD, GROUP_COLORS) {
   .own0 { color: #7CFC9A; } .own1 { color: #ff6666; } .own2 { color: #66b3ff; } .own3 { color: #ffd966; }
   .mortgaged { text-decoration: line-through; opacity: .6; }
   .log { max-height: 220px; overflow-y: auto; white-space: pre-wrap; }
+  #log { max-height: 320px; }
   .log div { border-bottom: 1px dotted #10220f; padding: 1px 0; }
   button, input, select {
     font-family: inherit; font-size: .8rem; background: #0b1c0e; color: #33ff66; border: 1px solid #2a7a44;

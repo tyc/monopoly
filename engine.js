@@ -156,7 +156,7 @@ export function newGame(players, chat) {
 
 export function addLog(game, text) {
   game.log.push({ text, ts: Date.now() });
-  if (game.log.length > 300) game.log.splice(0, game.log.length - 300);
+  if (game.log.length > 600) game.log.splice(0, game.log.length - 600);
 }
 
 function currentPlayer(game) {
