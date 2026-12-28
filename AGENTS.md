@@ -4,15 +4,32 @@ Notes for an agent picking up this codebase. For what the app *is*, see README.m
 
 ## Architecture
 
-Single Durable Object (`app.js`'s `App` class) holds one JSON blob, `this.game`,
-covering both the pre-game lobby and the live game. `engine.js` is the only thing
-allowed to mutate `game` — all rules, state transitions, and validation live there
-as plain exported functions taking `(game, sessionId, ...)` and returning
-`{ error }` or `{}` (success results are read back off the mutated `game` object,
-not returned directly). `ai.js` is pure decision functions (no mutation) consumed
-by `engine.js`'s bot-turn logic. `ui.js` exports one function, `renderPage()`,
-that returns the entire HTML document (inline CSS + a single `<script>` with the
-whole client) as a template string — there's no separate client bundle/build step.
+Single Durable Object (`app.js`'s `App` class) hosts any number of independent
+game **rooms**, each one JSON blob (covering both its pre-game lobby and its
+live game) under its own `"room:<CODE>"` storage key, loaded lazily into
+`this.rooms` (a `Map`) as rooms are touched. Visiting `/` mints a fresh 4-char
+code (`engine.generateRoomCode()`) and redirects to `/r/<CODE>`; every other
+request (the page, `/ws`, `/api/*`) is served under that prefix, which
+`fetch()` strips back off before matching the same route table a single-room
+version would use — `engine.js` and the route handlers never see the room
+code, only the one room's `game` object. This keeps the single-class Applet
+model (no extra Durable Object instances, no wrangler changes); if rooms ever
+need to scale past one object's storage/CPU budget, splitting one DO instance
+per room (`idFromName(roomCode)`) is the seam to cut along, but that's a
+bigger migration away from the single-class model, not attempted here.
+`engine.js` is the only thing allowed to mutate a room's `game` — all rules,
+state transitions, and validation live there as plain exported functions
+taking `(game, sessionId, ...)` and returning `{ error }` or `{}` (success
+results are read back off the mutated `game` object, not returned directly).
+`ai.js` is pure decision functions (no mutation) consumed by `engine.js`'s
+bot-turn logic. `ui.js` exports one function, `renderPage()`, that returns the
+entire HTML document (inline CSS + a single `<script>` with the whole client)
+as a template string — there's no separate client bundle/build step. Because
+that template string is itself backtick-delimited, a `\/` written in the
+client-side script source is unescaped by the *outer* literal before the page
+ever reaches a browser (becomes a bare `/`, silently breaking any regex that
+relied on it) — avoid backslash escapes in client code; use `.split()`/string
+methods instead of a regex literal where one would need `\/`.
 
 ## State machine
 
@@ -74,17 +91,30 @@ whole client) as a template string — there's no separate client bundle/build s
 - Identity is a random id the browser generates and stores in `localStorage`
   (`SESSION_ID` in ui.js), sent as `x-session-id` on every POST/GET and as
   `?sid=` on the WebSocket handshake (browsers can't set custom WS headers).
+- A visit to the bare app URL (`/`) always mints a brand-new room and redirects
+  to `/r/<CODE>` — it does not resume any previous game. The lobby's existing
+  "Copy Link" button shares `location.href`, which is already the room-specific
+  URL, so that's still the one thing people need to share to play together.
 - `engine.sanitizeForClient(game, sessionId)` strips every player's raw
   `sessionId` before a payload leaves the server, and computes a personalized
   `you: { playerId }` (in-game) or `you: { seatIndex, isHost }` (lobby) — never
   trust a client-supplied player/seat index, always resolve from `sessionId`.
-- Every mutating `app.js` route ends with `await this.save(); this.broadcast();`
-  — `broadcast()` sends a freshly-sanitized payload to each open socket
-  individually (via `ctx.getTags(ws)` for that socket's session id), so don't
-  add a new mutating route without that pattern.
+- Every mutating `app.js` route ends with `await this.saveRoom(roomCode);
+  this.broadcastRoom(roomCode);` — `broadcastRoom()` sends a freshly-sanitized
+  payload only to that room's open sockets (`ctx.getWebSockets(roomCode)`,
+  since every socket is tagged `[roomCode, sessionId]`), so don't add a new
+  mutating route without that pattern, and don't broadcast to all sockets —
+  that would leak one room's state to another room's players.
 - The lobby auto-starts off a Durable Object alarm (`ctx.storage.setAlarm`), not
   a client timer — the countdown shown in the UI is cosmetic and recomputed from
-  `game.lobbyDeadline`.
+  `game.lobbyDeadline`. A DO has exactly one alarm for every room it hosts, so
+  it's always set to whichever room's deadline is soonest: `recomputeAlarm()`
+  rescans every room after any lobby mutation and re-derives that single
+  deadline (or clears the alarm if no room is waiting), and `alarm()` itself
+  walks every room, starting any whose deadline has passed and rescheduling
+  for whatever's next. Don't shortcut this back to a direct
+  `setAlarm`/`deleteAlarm` call from a single-room code path — that was correct
+  only when there was one room, and would now stomp another room's timer.
 
 ## UI conventions (ui.js)
 
