@@ -144,11 +144,15 @@ function getSessionId() {
   return sid;
 }
 const SESSION_ID = getSessionId();
+// Every room's API/WS traffic is routed through its "/r/<CODE>" prefix so one Durable Object
+// can host many simultaneous games; see app.js. location.pathname is always "/r/<CODE>" here —
+// "/" redirects to it before this script ever runs.
+const ROOM_PREFIX = location.pathname.split("/").slice(0, 3).join("/");
 
 async function call(url, body) {
   errEl().textContent = "";
   try {
-    const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-session-id": SESSION_ID }, body: JSON.stringify(body || {}) });
+    const res = await fetch(ROOM_PREFIX + url, { method: "POST", headers: { "content-type": "application/json", "x-session-id": SESSION_ID }, body: JSON.stringify(body || {}) });
     const text = await res.text();
     let data;
     try {
@@ -165,7 +169,7 @@ async function call(url, body) {
 }
 
 async function loadState() {
-  const res = await fetch("/api/state", { headers: { "x-session-id": SESSION_ID } });
+  const res = await fetch(ROOM_PREFIX + "/api/state", { headers: { "x-session-id": SESSION_ID } });
   const data = await res.json();
   STATE = data.game; YOU = data.you;
   render();
@@ -175,7 +179,7 @@ async function loadState() {
 let ws = null;
 function connectWS() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  ws = new WebSocket(proto + "//" + location.host + "/ws?sid=" + encodeURIComponent(SESSION_ID));
+  ws = new WebSocket(proto + "//" + location.host + ROOM_PREFIX + "/ws?sid=" + encodeURIComponent(SESSION_ID));
   ws.onmessage = (ev) => {
     try {
       const msg = JSON.parse(ev.data);

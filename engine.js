@@ -8,6 +8,16 @@ const LOBBY_SECONDS = 5 * 60;
 
 // --- Lobby (pre-game) ---
 
+// Room codes are shown and typed by people, so they skip visually ambiguous characters
+// (0/O, 1/I/L) rather than using the full base36 alphabet.
+const ROOM_CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+export function generateRoomCode() {
+  let code = "";
+  for (let i = 0; i < 4; i++) code += ROOM_CODE_CHARS[Math.floor(Math.random() * ROOM_CODE_CHARS.length)];
+  return code;
+}
+
 export function newLobby() {
   return {
     phase: "lobby",

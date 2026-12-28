@@ -6,44 +6,81 @@ import * as engine from "./engine.js";
 // monopoly: standard-rules Monopoly, played live in a browser. Up to 4 people share a link and
 // join a lobby; whichever seats aren't claimed when the host starts (or a 5-minute timer runs
 // out) are filled by AI opponents. State pushes to every connected browser over WebSocket.
+//
+// Multiple independent games ("rooms") share this one Durable Object: visiting "/" mints a
+// fresh room code and redirects to "/r/<CODE>", and every room's state lives under its own
+// "room:<CODE>" storage key (loaded lazily into `this.rooms`, a Map, as rooms are touched).
+// This keeps everything inside the single-class Applet model rather than one DO per room; if
+// this ever needs to scale past what one object's storage/CPU can handle, that's the seam to
+// cut along.
+const STORAGE_PREFIX = "room:";
+
 export class App extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.ctx = ctx;
-    this.ready = ctx.blockConcurrencyWhile(async () => {
-      this.game = (await ctx.storage.get("game")) || engine.newLobby();
-    });
+    this.rooms = new Map();
   }
 
-  async save() {
-    await this.ctx.storage.put("game", this.game);
+  async getRoom(code) {
+    if (this.rooms.has(code)) return this.rooms.get(code);
+    const game = (await this.ctx.storage.get(STORAGE_PREFIX + code)) || engine.newLobby();
+    this.rooms.set(code, game);
+    return game;
   }
 
-  broadcast() {
-    for (const ws of this.ctx.getWebSockets()) {
+  async saveRoom(code) {
+    await this.ctx.storage.put(STORAGE_PREFIX + code, this.rooms.get(code));
+  }
+
+  broadcastRoom(code) {
+    const game = this.rooms.get(code);
+    if (!game) return;
+    for (const ws of this.ctx.getWebSockets(code)) {
       const tags = this.ctx.getTags(ws);
-      const sessionId = tags[0] || null;
+      const sessionId = tags[1] || null;
       try {
-        ws.send(JSON.stringify({ type: "state", ...engine.sanitizeForClient(this.game, sessionId) }));
+        ws.send(JSON.stringify({ type: "state", ...engine.sanitizeForClient(game, sessionId) }));
       } catch {
         // Ignore sockets that can't be written to right now; they'll resync on reconnect.
       }
     }
   }
 
-  async maybeScheduleLobbyAlarm(hadDeadline) {
-    if (!hadDeadline && this.game.phase === "lobby" && this.game.lobbyDeadline) {
-      await this.ctx.storage.setAlarm(this.game.lobbyDeadline);
+  // Only lobby mutations ever touch lobbyDeadline, so only those need to re-derive the single
+  // DO-wide alarm from whichever room's deadline is now soonest (or clear it if none remain).
+  async recomputeAlarm() {
+    const entries = await this.ctx.storage.list({ prefix: STORAGE_PREFIX });
+    let nextDeadline = null;
+    for (const [key, stored] of entries) {
+      const code = key.slice(STORAGE_PREFIX.length);
+      const game = this.rooms.has(code) ? this.rooms.get(code) : stored;
+      if (game.phase === "lobby" && game.lobbyDeadline) {
+        if (nextDeadline === null || game.lobbyDeadline < nextDeadline) nextDeadline = game.lobbyDeadline;
+      }
     }
+    if (nextDeadline !== null) await this.ctx.storage.setAlarm(nextDeadline);
+    else await this.ctx.storage.deleteAlarm();
   }
 
   async alarm() {
-    await this.ready;
-    if (this.game.phase === "lobby" && this.game.lobbyDeadline && Date.now() >= this.game.lobbyDeadline) {
-      this.game = engine.beginGameFromLobby(this.game);
-      await this.save();
-      this.broadcast();
+    const entries = await this.ctx.storage.list({ prefix: STORAGE_PREFIX });
+    let nextDeadline = null;
+    for (const [key, stored] of entries) {
+      const code = key.slice(STORAGE_PREFIX.length);
+      const game = this.rooms.has(code) ? this.rooms.get(code) : stored;
+      if (game.phase !== "lobby" || !game.lobbyDeadline) continue;
+      if (Date.now() >= game.lobbyDeadline) {
+        const started = engine.beginGameFromLobby(game);
+        this.rooms.set(code, started);
+        await this.ctx.storage.put(key, started);
+        this.broadcastRoom(code);
+      } else if (nextDeadline === null || game.lobbyDeadline < nextDeadline) {
+        nextDeadline = game.lobbyDeadline;
+      }
     }
+    if (nextDeadline !== null) await this.ctx.storage.setAlarm(nextDeadline);
+    else await this.ctx.storage.deleteAlarm();
   }
 
   webSocketMessage(_ws, _message) {
@@ -57,9 +94,22 @@ export class App extends DurableObject {
   webSocketError(_ws, _error) {}
 
   async fetch(request) {
-    await this.ready;
     const url = new URL(request.url);
-    const path = url.pathname;
+    let path = url.pathname;
+
+    const roomMatch = path.match(/^\/r\/([A-Za-z0-9]{4,8})(\/.*)?$/);
+    let roomCode;
+    if (roomMatch) {
+      roomCode = roomMatch[1].toUpperCase();
+      path = roomMatch[2] || "/";
+    } else if (path === "/") {
+      const code = engine.generateRoomCode();
+      return Response.redirect(new URL(`/r/${code}`, request.url).toString(), 302);
+    } else {
+      return new Response("Not found", { status: 404 });
+    }
+
+    const game = await this.getRoom(roomCode);
 
     if (path === "/") {
       return new Response(renderPage(BOARD, GROUP_COLORS), { headers: { "content-type": "text/html; charset=utf-8" } });
@@ -68,22 +118,24 @@ export class App extends DurableObject {
     if (path === "/ws") {
       const sessionId = url.searchParams.get("sid") || "";
       const pair = new WebSocketPair();
-      this.ctx.acceptWebSocket(pair[1], [sessionId]);
-      pair[1].send(JSON.stringify({ type: "state", ...engine.sanitizeForClient(this.game, sessionId) }));
+      this.ctx.acceptWebSocket(pair[1], [roomCode, sessionId]);
+      pair[1].send(JSON.stringify({ type: "state", ...engine.sanitizeForClient(game, sessionId) }));
       return new Response(null, { status: 101, webSocket: pair[0] });
     }
 
     const sessionId = request.headers.get("x-session-id") || "";
 
     if (path === "/api/state" && request.method === "GET") {
-      return Response.json(engine.sanitizeForClient(this.game, sessionId));
+      return Response.json(engine.sanitizeForClient(game, sessionId));
     }
 
     if (path === "/api/new-game" && request.method === "POST") {
-      this.game = engine.newLobby();
-      await this.save();
-      this.broadcast();
-      return Response.json(engine.sanitizeForClient(this.game, sessionId));
+      const fresh = engine.newLobby();
+      this.rooms.set(roomCode, fresh);
+      await this.saveRoom(roomCode);
+      await this.recomputeAlarm();
+      this.broadcastRoom(roomCode);
+      return Response.json(engine.sanitizeForClient(fresh, sessionId));
     }
 
     let body = {};
@@ -92,57 +144,54 @@ export class App extends DurableObject {
     }
 
     const lobbyHandlers = {
-      "/api/lobby/join": async () => {
-        const hadDeadline = this.game.lobbyDeadline;
-        const result = engine.joinLobby(this.game, sessionId, body.name);
-        await this.maybeScheduleLobbyAlarm(hadDeadline);
-        return result;
-      },
-      "/api/lobby/leave": () => engine.leaveLobby(this.game, sessionId),
-      "/api/lobby/start": async () => {
-        const result = engine.startLobby(this.game, sessionId);
+      "/api/lobby/join": () => engine.joinLobby(game, sessionId, body.name),
+      "/api/lobby/leave": () => engine.leaveLobby(game, sessionId),
+      "/api/lobby/start": () => {
+        const result = engine.startLobby(game, sessionId);
         if (result.error) return result;
-        this.game = result.game;
-        await this.ctx.storage.deleteAlarm();
+        this.rooms.set(roomCode, result.game);
         return {};
       },
     };
 
     const gameHandlers = {
-      "/api/roll": () => engine.roll(this.game, sessionId),
-      "/api/buy": () => engine.buy(this.game, sessionId),
-      "/api/decline": () => engine.decline(this.game, sessionId),
-      "/api/auction/bid": () => engine.auctionBid(this.game, sessionId, body.amount),
-      "/api/auction/pass": () => engine.auctionPass(this.game, sessionId),
-      "/api/build": () => engine.build(this.game, sessionId, body.spaceIndex),
-      "/api/sell-building": () => engine.sellBuilding(this.game, sessionId, body.spaceIndex),
-      "/api/mortgage": () => engine.mortgage(this.game, sessionId, body.spaceIndex),
-      "/api/unmortgage": () => engine.unmortgage(this.game, sessionId, body.spaceIndex),
-      "/api/trade/propose": () => engine.proposeTrade(this.game, sessionId, body),
-      "/api/trade/respond": () => engine.respondTrade(this.game, sessionId, body.accept),
-      "/api/end-turn": () => engine.endTurn(this.game, sessionId),
-      "/api/jail/pay": () => engine.jailPay(this.game, sessionId),
-      "/api/jail/card": () => engine.jailCard(this.game, sessionId),
-      "/api/jail/roll": () => engine.jailRoll(this.game, sessionId),
-      "/api/debt/settle": () => engine.settleDebt(this.game, sessionId),
-      "/api/debt/bankrupt": () => engine.declareBankruptcy(this.game, sessionId),
-      "/api/chat/send": () => engine.postChat(this.game, sessionId, body.text),
-      "/api/continue": () => engine.runBotLoop(this.game),
+      "/api/roll": () => engine.roll(game, sessionId),
+      "/api/buy": () => engine.buy(game, sessionId),
+      "/api/decline": () => engine.decline(game, sessionId),
+      "/api/auction/bid": () => engine.auctionBid(game, sessionId, body.amount),
+      "/api/auction/pass": () => engine.auctionPass(game, sessionId),
+      "/api/build": () => engine.build(game, sessionId, body.spaceIndex),
+      "/api/sell-building": () => engine.sellBuilding(game, sessionId, body.spaceIndex),
+      "/api/mortgage": () => engine.mortgage(game, sessionId, body.spaceIndex),
+      "/api/unmortgage": () => engine.unmortgage(game, sessionId, body.spaceIndex),
+      "/api/trade/propose": () => engine.proposeTrade(game, sessionId, body),
+      "/api/trade/respond": () => engine.respondTrade(game, sessionId, body.accept),
+      "/api/end-turn": () => engine.endTurn(game, sessionId),
+      "/api/jail/pay": () => engine.jailPay(game, sessionId),
+      "/api/jail/card": () => engine.jailCard(game, sessionId),
+      "/api/jail/roll": () => engine.jailRoll(game, sessionId),
+      "/api/debt/settle": () => engine.settleDebt(game, sessionId),
+      "/api/debt/bankrupt": () => engine.declareBankruptcy(game, sessionId),
+      "/api/chat/send": () => engine.postChat(game, sessionId, body.text),
+      "/api/continue": () => engine.runBotLoop(game),
     };
 
+    const isLobbyPath = path in lobbyHandlers;
     const handler = lobbyHandlers[path] || gameHandlers[path];
     if (!handler) return new Response("Not found", { status: 404 });
 
     try {
       const result = await handler();
-      await this.save();
-      this.broadcast();
-      return Response.json({ ...result, ...engine.sanitizeForClient(this.game, sessionId) });
+      await this.saveRoom(roomCode);
+      if (isLobbyPath) await this.recomputeAlarm();
+      this.broadcastRoom(roomCode);
+      return Response.json({ ...result, ...engine.sanitizeForClient(this.rooms.get(roomCode), sessionId) });
     } catch (err) {
       // Discard the possibly-corrupt in-memory mutation; fall back to last saved state.
-      this.game = (await this.ctx.storage.get("game")) || this.game;
+      this.rooms.delete(roomCode);
+      const reloaded = await this.getRoom(roomCode);
       const message = err && err.message ? err.message : String(err);
-      return Response.json({ error: "Internal error: " + message, ...engine.sanitizeForClient(this.game, sessionId) }, { status: 500 });
+      return Response.json({ error: "Internal error: " + message, ...engine.sanitizeForClient(reloaded, sessionId) }, { status: 500 });
     }
   }
 }
