@@ -1139,22 +1139,25 @@ function botTurnStep(game) {
       game.stage = "awaiting-roll";
       return;
     }
-    const buildTarget = botWantsToBuild(game, bot);
-    if (buildTarget !== null) {
+    // Keep building, across every complete group this bot owns, for as long as it can still
+    // afford to — not just one house per turn. Bounded by the bank's house/hotel supply anyway,
+    // but cap the loop regardless so a logic bug here can't hang a turn.
+    for (let i = 0; i < 50; i++) {
+      const buildTarget = botWantsToBuild(game, bot);
+      if (buildTarget === null) break;
       const space = BOARD[buildTarget];
       const prop = game.properties[buildTarget];
-      if (bot.cash >= space.houseCost && !canBuildOn(game, bot, buildTarget)) {
-        bot.cash -= space.houseCost;
-        if (prop.houses === 4) {
-          prop.houses = 0;
-          prop.hotel = true;
-          game.hotelsLeft -= 1;
-          addLog(game, `${bot.name} built a hotel on ${space.name}.`);
-        } else {
-          prop.houses += 1;
-          game.housesLeft -= 1;
-          addLog(game, `${bot.name} built a house on ${space.name}.`);
-        }
+      if (bot.cash < space.houseCost || canBuildOn(game, bot, buildTarget)) break;
+      bot.cash -= space.houseCost;
+      if (prop.houses === 4) {
+        prop.houses = 0;
+        prop.hotel = true;
+        game.hotelsLeft -= 1;
+        addLog(game, `${bot.name} built a hotel on ${space.name}.`);
+      } else {
+        prop.houses += 1;
+        game.housesLeft -= 1;
+        addLog(game, `${bot.name} built a house on ${space.name}.`);
       }
     }
 

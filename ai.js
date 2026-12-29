@@ -37,9 +37,15 @@ export function botJailDecision(bot) {
   return "roll";
 }
 
-// Returns a list of {spaceIndex} to build on this turn, one house at a time logic handled by engine.
+// Houses/hotels compound rent income dramatically, so building is almost always the right move
+// once a monopoly is formed — unlike buying/auctions/trades, this isn't scaled by personality,
+// just a small flat safety buffer against an imminent rent payment. engine.js calls this
+// repeatedly in a loop each turn (not just once) so a bot keeps building, across every complete
+// group it owns, for as long as it can still afford to.
+const BUILD_SAFETY_BUFFER = 100;
+
 export function botWantsToBuild(game, bot) {
-  if (bot.cash < cashReserve(bot) + 100) return null;
+  if (bot.cash < BUILD_SAFETY_BUFFER) return null;
   const groups = new Set(Object.values(BOARD).map((s) => s.group).filter(Boolean));
   for (const group of groups) {
     const idxs = groupIndexes(group);
