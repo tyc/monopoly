@@ -1,12 +1,35 @@
-export function renderPage(BOARD, GROUP_COLORS) {
+// Escapes an attribute value for the server-rendered <head>, built in app.js's own JS context —
+// distinct from the client-side esc() defined further down inside the generated <script> string.
+function escAttr(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+export function renderPage(BOARD, GROUP_COLORS, meta) {
   const boardJson = JSON.stringify(BOARD);
   const colorsJson = JSON.stringify(GROUP_COLORS);
+  const origin = (meta && meta.origin) || "";
+  const pageUrl = meta && meta.roomCode ? origin + "/r/" + meta.roomCode : origin;
+  const description = "Play live, standard-rules Monopoly in your browser. Share a room link with friends, or let AI bots fill the empty seats.";
+  // Link-preview cards (Twitter/X, Slack, iMessage, ...) only read these tags from the static
+  // HTML a crawler fetches — they never run the client script, so this can't rely on STATE.
+  const metaTags = `<meta property="og:title" content="MONOPOLY :: TERMINAL">
+<meta property="og:description" content="${description}">
+<meta property="og:type" content="website">
+<meta property="og:url" content="${escAttr(pageUrl)}">
+<meta property="og:image" content="${escAttr(origin)}/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="MONOPOLY :: TERMINAL">
+<meta name="twitter:description" content="${description}">
+<meta name="twitter:image" content="${escAttr(origin)}/og-image.png">`;
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MONOPOLY // tty</title>
+${metaTags}
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }

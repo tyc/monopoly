@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <defs>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="6" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <rect width="1200" height="630" fill="#0b0f0b"/>
+  <rect x="40" y="40" width="1120" height="550" fill="none" stroke="#1f6b35" stroke-width="2" rx="6"/>
+
+  <!-- Row of color-group chips evoking the board -->
+  <g font-family="SF Mono, Menlo, Consolas, monospace" font-size="20">
+    <rect x="90" y="90" width="26" height="26" fill="#8B4513"/>
+    <rect x="124" y="90" width="26" height="26" fill="#ADD8E6"/>
+    <rect x="158" y="90" width="26" height="26" fill="#FF1493"/>
+    <rect x="192" y="90" width="26" height="26" fill="#FFA500"/>
+    <rect x="226" y="90" width="26" height="26" fill="#FF0000"/>
+    <rect x="260" y="90" width="26" height="26" fill="#FFFF00"/>
+    <rect x="294" y="90" width="26" height="26" fill="#008000"/>
+    <rect x="328" y="90" width="26" height="26" fill="#00008B"/>
+  </g>
+
+  <text x="90" y="260" font-family="SF Mono, Menlo, Consolas, monospace" font-size="78" letter-spacing="10"
+        fill="#7CFC9A" filter="url(#glow)" font-weight="bold">MONOPOLY</text>
+  <text x="90" y="320" font-family="SF Mono, Menlo, Consolas, monospace" font-size="34" letter-spacing="14"
+        fill="#33ff66">:: TERMINAL</text>
+
+  <text x="90" y="400" font-family="SF Mono, Menlo, Consolas, monospace" font-size="26" fill="#9fe6b0">
+    Play live, standard-rules Monopoly in your browser.
+  </text>
+  <text x="90" y="440" font-family="SF Mono, Menlo, Consolas, monospace" font-size="26" fill="#9fe6b0">
+    Share a room link with friends, or let AI bots fill the empty seats.
+  </text>
+
+  <text x="90" y="530" font-family="SF Mono, Menlo, Consolas, monospace" font-size="22" fill="#2a7a44">
+    &gt; roll dice_<tspan fill="#7CFC9A">_</tspan>
+  </text>
+
+  <text x="1110" y="560" font-family="SF Mono, Menlo, Consolas, monospace" font-size="18" fill="#2a7a44" text-anchor="end">
+    happyturquoise-lemur.applet.works
+  </text>
+</svg>

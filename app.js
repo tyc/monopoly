@@ -2,6 +2,16 @@ import { DurableObject } from "cloudflare:workers";
 import { BOARD, GROUP_COLORS } from "./board.js";
 import { renderPage } from "./ui.js";
 import * as engine from "./engine.js";
+import { OG_IMAGE_PNG_BASE64 } from "./og-image.js";
+
+function base64ToBytes(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+// Decoded once per Worker instance, not per request.
+const OG_IMAGE_BYTES = base64ToBytes(OG_IMAGE_PNG_BASE64);
 
 // monopoly: standard-rules Monopoly, played live in a browser. Up to 4 people share a link and
 // join a lobby; whichever seats aren't claimed when the host starts (or a 5-minute timer runs
@@ -121,6 +131,11 @@ export class App extends DurableObject {
       return Response.json({ rooms: await this.listRooms() });
     }
 
+    // Static, room-independent asset for link-preview cards (Twitter/X, Slack, iMessage, ...).
+    if (path === "/og-image.png") {
+      return new Response(OG_IMAGE_BYTES, { headers: { "content-type": "image/png", "cache-control": "public, max-age=86400" } });
+    }
+
     const roomMatch = path.match(/^\/r\/([A-Za-z0-9]{4,8})(\/.*)?$/);
     let roomCode;
     if (roomMatch) {
@@ -136,7 +151,8 @@ export class App extends DurableObject {
     const game = await this.getRoom(roomCode);
 
     if (path === "/") {
-      return new Response(renderPage(BOARD, GROUP_COLORS), { headers: { "content-type": "text/html; charset=utf-8" } });
+      const html = renderPage(BOARD, GROUP_COLORS, { origin: url.origin, roomCode });
+      return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
     }
 
     if (path === "/ws") {
