@@ -162,6 +162,22 @@ No test suite; verify changes with:
 The app is **public** (`applet.jsonc`) — anyone with the link can play, so a bad
 deploy is immediately live for real users. Build-check and test locally first.
 
+## Link-preview image
+
+`scripts/og-card.svg` is the source for the Open Graph/Twitter Card preview
+image; `og-image.js` is its rendered PNG (1200x630), base64-embedded, since
+the deployed Worker can't read local files or depend on an npm image library
+at runtime. After editing the SVG, regenerate and re-embed it:
+
+```sh
+rsvg-convert -w 1200 -h 630 scripts/og-card.svg -o /tmp/og-card.png
+node -e 'const fs=require("fs"); fs.writeFileSync("og-image.js", "export const OG_IMAGE_PNG_BASE64 = \"" + fs.readFileSync("/tmp/og-card.png").toString("base64") + "\";\n");'
+```
+
+`app.js` serves it at `GET /og-image.png`; `ui.js`'s `renderPage()` points
+`og:image`/`twitter:image` at it using the request's own origin (passed in
+from `app.js`, since the page itself doesn't know its own URL).
+
 ## Versioning
 
 The footer in `ui.js` (`Made in Cologne by Tehn Yit Chin · vX.Y`) is the only
