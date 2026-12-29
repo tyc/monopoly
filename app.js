@@ -93,9 +93,33 @@ export class App extends DurableObject {
 
   webSocketError(_ws, _error) {}
 
+  // A short summary of every room worth showing someone browsing the lobby: skip empty lobbies
+  // (nobody to join) and finished games (nothing left to watch or join).
+  async listRooms() {
+    const entries = await this.ctx.storage.list({ prefix: STORAGE_PREFIX });
+    const rooms = [];
+    for (const [key, stored] of entries) {
+      const code = key.slice(STORAGE_PREFIX.length);
+      const game = this.rooms.has(code) ? this.rooms.get(code) : stored;
+      if (game.phase === "lobby") {
+        const playerCount = game.seats.filter((s) => s.sessionId).length;
+        if (playerCount === 0) continue;
+        rooms.push({ code, phase: "lobby", playerCount, seatCount: game.seats.length });
+      } else if (game.phase === "playing") {
+        const humanCount = game.players.filter((p) => p.isHuman).length;
+        rooms.push({ code, phase: "playing", playerCount: game.players.length, humanCount });
+      }
+    }
+    return rooms;
+  }
+
   async fetch(request) {
     const url = new URL(request.url);
     let path = url.pathname;
+
+    if (path === "/api/rooms" && request.method === "GET") {
+      return Response.json({ rooms: await this.listRooms() });
+    }
 
     const roomMatch = path.match(/^\/r\/([A-Za-z0-9]{4,8})(\/.*)?$/);
     let roomCode;

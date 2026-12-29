@@ -48,6 +48,7 @@ export function renderPage(BOARD, GROUP_COLORS) {
     padding: .35rem .6rem; border-radius: 3px; cursor: pointer; margin: .15rem .25rem .15rem 0;
   }
   button:hover { background: #163a1e; }
+  #rooms-list a { color: #7CFC9A; }
   button:disabled { opacity: .35; cursor: not-allowed; }
   input, select { cursor: text; }
   .players table { width: 100%; border-collapse: collapse; font-size: .78rem; }
@@ -148,6 +149,7 @@ const SESSION_ID = getSessionId();
 // can host many simultaneous games; see app.js. location.pathname is always "/r/<CODE>" here —
 // "/" redirects to it before this script ever runs.
 const ROOM_PREFIX = location.pathname.split("/").slice(0, 3).join("/");
+const ROOM_CODE = ROOM_PREFIX.split("/")[2];
 
 async function call(url, body) {
   errEl().textContent = "";
@@ -456,6 +458,34 @@ function tickLobbyCountdown() {
   if (el) el.innerHTML = lobbyCountdownText() + ".";
 }
 
+async function loadRunningGames() {
+  if (!document.getElementById("rooms-list")) return;
+  try {
+    const res = await fetch("/api/rooms");
+    const data = await res.json();
+    renderRunningGames(data.rooms || []);
+  } catch (e) {
+    // Transient fetch failure; the next poll will retry.
+  }
+}
+
+function renderRunningGames(rooms) {
+  const el = document.getElementById("rooms-list");
+  if (!el) return;
+  const others = rooms.filter((r) => r.code !== ROOM_CODE);
+  if (others.length === 0) {
+    el.innerHTML = '<p class="muted">No other rooms right now.</p>';
+    return;
+  }
+  el.innerHTML = '<table><tr><th>Room</th><th>Status</th><th></th></tr>' +
+    others.map((r) =>
+      '<tr><td>' + esc(r.code) + '</td><td>' +
+      (r.phase === "lobby" ? "Waiting (" + r.playerCount + "/" + r.seatCount + ")" : "Playing (" + r.humanCount + " human, " + (r.playerCount - r.humanCount) + " bot)") +
+      '</td><td><a href="/r/' + esc(r.code) + '">Join</a></td></tr>'
+    ).join("") +
+    '</table>';
+}
+
 function renderLobbyView() {
   const mySeat = YOU ? YOU.seatIndex : null;
   const joined = mySeat !== null && mySeat !== undefined && mySeat >= 0;
@@ -484,6 +514,7 @@ function renderLobbyView() {
   } else {
     html += '<div class="actions-row"><span class="muted">Waiting for the host to start...</span> <button onclick="call(\\'/api/lobby/leave\\',{})">Leave Seat</button></div>';
   }
+  html += '</div><div class="panel"><h2>OTHER ROOMS</h2><div id="rooms-list"><p class="muted">Loading&hellip;</p></div></div>';
   document.getElementById("lobby-view").innerHTML = html;
   if (!joined && prevValue) {
     const input = document.getElementById("join-name");
@@ -492,6 +523,7 @@ function renderLobbyView() {
       if (hadFocus) { input.focus(); input.setSelectionRange(prevValue.length, prevValue.length); }
     }
   }
+  loadRunningGames();
 }
 
 function renderChat() {
@@ -541,6 +573,10 @@ setInterval(() => {
 setInterval(() => {
   if (STATE && STATE.phase === "lobby") tickLobbyCountdown();
 }, 1000);
+
+setInterval(() => {
+  if (STATE && STATE.phase === "lobby") loadRunningGames();
+}, 5000);
 
 loadState();
 </script>
