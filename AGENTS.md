@@ -83,8 +83,14 @@ methods instead of a regex literal where one would need `\/`.
   turn visibly play out turn-by-turn instead of resolving instantly, and keeps
   any single request cheap. Each bot also has a random `aggressiveness` (0-1,
   set once per game in `mkPlayer`) that `ai.js` uses to scale its cash buffer,
-  build eagerness, auction ceiling, and trade terms — so bots don't all play
-  identically.
+  auction ceiling, and trade terms — so bots don't all play identically.
+  Building is the one exception: it's always the strategy, for every bot
+  regardless of personality, since houses/hotels are almost always the right
+  use of cash once a monopoly is formed. `botTurnStep` loops
+  `botWantsToBuild()`/build in the same turn until no more affordable target
+  remains (not just one house per turn), gated only by a flat $100 safety
+  buffer — don't reintroduce a personality-scaled reserve here, that's what
+  previously left bots sitting on hundreds of dollars instead of developing.
 - If a game somehow runs 300 turns with no winner (two bots that can always
   cover each other's worst-case rent could otherwise go forever — the official
   rulebook has no stalemate-breaker for ordinary play), `maybeEndStalemate()`
