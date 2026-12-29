@@ -12,7 +12,11 @@ code (`engine.generateRoomCode()`) and redirects to `/r/<CODE>`; every other
 request (the page, `/ws`, `/api/*`) is served under that prefix, which
 `fetch()` strips back off before matching the same route table a single-room
 version would use — `engine.js` and the route handlers never see the room
-code, only the one room's `game` object. This keeps the single-class Applet
+code, only the one room's `game` object. The one exception is `GET
+/api/rooms` (`App.listRooms()`), which has no room code and scans every
+`"room:<CODE>"` storage entry to list other joinable/watchable rooms for the
+lobby's "OTHER ROOMS" panel — it's checked before the `/r/<CODE>` match, not
+after. This keeps the single-class Applet
 model (no extra Durable Object instances, no wrangler changes); if rooms ever
 need to scale past one object's storage/CPU budget, splitting one DO instance
 per room (`idFromName(roomCode)`) is the seam to cut along, but that's a
