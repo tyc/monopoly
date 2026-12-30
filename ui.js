@@ -148,7 +148,7 @@ ${metaTags}
       </div>
     </div>
   </div>
-  <div class="footer">Made in Cologne by Tehn Yit Chin &middot; v1.1</div>
+  <div class="footer">Made in Cologne by Tehn Yit Chin &middot; v1.2</div>
 </div>
 
 <script>
