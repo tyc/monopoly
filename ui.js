@@ -48,6 +48,8 @@ ${metaTags}
     .columns { grid-template-columns: 1fr; grid-template-areas: "left" "mid" "right" "chat"; }
   }
   .panel { border: 1px solid #1f6b35; background: #0e140e; padding: .6rem .75rem; margin-bottom: 1rem; border-radius: 4px; }
+  .panel.idle-blink { animation: idle-blink 1s step-start infinite; }
+  @keyframes idle-blink { 50% { border-color: #ffcc33; box-shadow: 0 0 6px #ffcc33; } }
   .panel h2 { margin: 0 0 .5rem 0; font-size: .85rem; letter-spacing: .15em; color: #7CFC9A; border-bottom: 1px dashed #1f6b35; padding-bottom: .3rem; }
   .board-list { display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(10, auto); grid-auto-flow: column; gap: 0 1rem; }
   @media (max-width: 1100px) { .board-list { grid-template-columns: repeat(2, 1fr); grid-template-rows: repeat(20, auto); } }
@@ -128,7 +130,7 @@ ${metaTags}
         </div>
       </div>
       <div class="col-right">
-        <div class="panel">
+        <div class="panel" id="actions-panel">
           <h2>ACTIONS</h2>
           <div id="actions"></div>
         </div>
@@ -324,21 +326,28 @@ function renderStatus() {
   el.innerHTML = 'Turn: <b class="p' + STATE.currentPlayerIndex + '">' + esc(cur.name) + (mine ? ' (you)' : '') + '</b>' + dice + ' <span class="cursor"></span> <button style="float:right" onclick="call(\\'/api/new-game\\',{})">Restart</button>';
 }
 
+let ACTION_PENDING_FOR_ME = false;
+let actionSignature = null;
+let actionSignatureSince = Date.now();
+
 function renderActions() {
   const el = document.getElementById("actions");
-  if (STATE.phase === "gameover") { el.innerHTML = ""; return; }
+  if (STATE.phase === "gameover") { el.innerHTML = ""; ACTION_PENDING_FOR_ME = false; return; }
   const human = me();
   const pa = STATE.pendingAction;
   let html = "";
+  let actionPendingForMe = false;
 
   if (!human) {
     html = '<div class="muted">You are spectating this game.</div>';
   } else if (pa && pa.type === "await-buy" && pa.playerId === human.id) {
+    actionPendingForMe = true;
     const space = BOARD[pa.spaceIndex];
     html += '<div class="actions-row"><span>Buy ' + esc(space.name) + ' for $' + space.price + '?</span> ' +
       '<button onclick="call(\\'/api/buy\\',{})">Buy</button>' +
       '<button onclick="call(\\'/api/decline\\',{})">Decline (Auction)</button></div>';
   } else if (pa && pa.type === "trade-offer" && pa.toPlayerId === human.id) {
+    actionPendingForMe = true;
     const proposer = STATE.players.find(p => p.id === pa.fromPlayerId);
     const gives = [];
     if (pa.offerCash) gives.push('$' + pa.offerCash);
@@ -356,6 +365,7 @@ function renderActions() {
     if (passed) {
       html += '<div class="muted">AUCTION: ' + esc(space.name) + ' — current bid ' + current + '. You passed.</div>';
     } else {
+      actionPendingForMe = true;
       html += '<div class="actions-row"><span>AUCTION: ' + esc(space.name) + ' — current bid ' + current + '</span></div>' +
         '<div class="actions-row"><input type="number" id="bid-amt" min="' + (pa.currentBid+1) + '" placeholder="your bid"> ' +
         '<button onclick="call(\\'/api/auction/bid\\',{amount:Number(document.getElementById(\\'bid-amt\\').value)})">Bid</button>' +
@@ -366,6 +376,7 @@ function renderActions() {
     const responder = STATE.players.find(p => p.id === pa.toPlayerId);
     html = '<div class="muted">Waiting on ' + esc(responder.name) + ' to respond to a trade offer from ' + esc(proposer.name) + '...</div>';
   } else if (pa && pa.type === "owe-debt" && pa.playerId === human.id) {
+    actionPendingForMe = true;
     const creditorName = pa.creditorId === "bank" ? "the Bank" : esc((STATE.players.find(p => p.id === pa.creditorId) || {}).name);
     const short = Math.max(0, pa.amount - human.cash);
     html += '<div class="actions-row"><span>You owe $' + pa.amount + ' to ' + creditorName +
@@ -377,6 +388,7 @@ function renderActions() {
     const debtor = STATE.players.find(p => p.id === pa.playerId);
     html = '<div class="muted">Waiting on ' + esc(debtor.name) + ' to raise $' + pa.amount + '...</div>';
   } else if (isMyTurn()) {
+    actionPendingForMe = true;
     if (human.inJail) {
       html += '<div class="actions-row"><span>You are in Jail.</span> ' +
         '<button onclick="call(\\'/api/jail/pay\\',{})">Pay $50</button>' +
@@ -393,6 +405,15 @@ function renderActions() {
     html += '<div class="muted">Waiting for ' + esc(STATE.players[STATE.currentPlayerIndex].name) + '...</div>';
   }
   el.innerHTML = html;
+
+  // Idle-nudge: blink the Actions panel border if it's been waiting on this human for 30s
+  // with nothing having happened meanwhile (a new roll, a new pendingAction, a log entry, ...).
+  ACTION_PENDING_FOR_ME = actionPendingForMe;
+  const sig = STATE.currentPlayerIndex + "|" + STATE.stage + "|" + (pa ? pa.type : "") + "|" + (STATE.log ? STATE.log.length : 0);
+  if (sig !== actionSignature) {
+    actionSignature = sig;
+    actionSignatureSince = Date.now();
+  }
 }
 
 function renderManage() {
@@ -600,6 +621,13 @@ setInterval(() => {
 setInterval(() => {
   if (STATE && STATE.phase === "lobby") loadRunningGames();
 }, 5000);
+
+setInterval(() => {
+  const panel = document.getElementById("actions-panel");
+  if (!panel) return;
+  const idle = ACTION_PENDING_FOR_ME && (Date.now() - actionSignatureSince > 30000);
+  panel.classList.toggle("idle-blink", idle);
+}, 1000);
 
 loadState();
 </script>

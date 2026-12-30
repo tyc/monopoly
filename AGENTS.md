@@ -128,6 +128,15 @@ methods instead of a regex literal where one would need `\/`.
 
 ## UI conventions (ui.js)
 
+- The Actions panel (`#actions-panel`) blinks its border (`.idle-blink`, CSS
+  `step-start` animation) when it's been 30s since the human in front of this
+  browser last had something change while it's their move (`ACTION_PENDING_FOR_ME`
+  set in `renderActions()` for every branch that renders real buttons for
+  `human`, not the "waiting on..." / spectating ones). The 30s clock
+  (`actionSignature`/`actionSignatureSince`) resets whenever `currentPlayerIndex`,
+  `stage`, `pendingAction.type`, or `log.length` changes — i.e. whenever
+  anything actually happened — not on every poll/broadcast. A 1s interval does
+  the toggling so it isn't tied to `render()`'s own cadence.
 - The page has two top-level views, `#lobby-view` and `#game-view`, toggled by
   `render()` based on `STATE.phase`; only one is visible at a time.
 - Anything a user might be mid-typing into (chat input, lobby name field) lives
